@@ -127,6 +127,8 @@ DOWNLOAD_YOUR_DATA_GOOGLE_CLIENT_ID
 
 The TAuth URL is the browser-facing gateway URL. Use the tenant ID, signing key,
 cookie names, and Google Web client ID configured for the active local tenant.
+`make up` checks the signing key and both cookie names against that tenant
+through the loopback gateway before it reports readiness.
 Hosted origins require HTTPS. Loopback development accepts HTTP. Use an absolute
 path for the private data root. The same file supports these optional integration
 values.
