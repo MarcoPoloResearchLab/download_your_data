@@ -20,7 +20,7 @@ const DefaultPageSize = 100
 const MaxPageSize = 200
 
 // ReportContract identifies the shared report schema and collection semantics.
-const ReportContract = "viewing-history-report-v3"
+const ReportContract = "viewing-history-report-v4"
 
 const historyTitleCollection = "history-titles"
 
@@ -53,7 +53,7 @@ func NewFilter(provider, timezone, start, end, title, kind, matchStatus, titleID
 		matchStatus = "all"
 	}
 	switch provider {
-	case "all", string(Netflix), string(PrimeVideo), string(Crunchyroll):
+	case "all", string(Netflix), string(PrimeVideo), string(Crunchyroll), string(YouTube):
 	default:
 		return Filter{}, errors.New("media.invalid_filter")
 	}
@@ -94,7 +94,7 @@ func NewFilter(provider, timezone, start, end, title, kind, matchStatus, titleID
 	return Filter{MediaType: mediaType, Provider: provider, Timezone: timezone, StartDate: start, EndDate: end, Title: title, Kind: kind, MatchStatus: matchStatus, TitleID: titleID, location: location}, nil
 }
 
-var titleIDPattern = regexp.MustCompile(`^(tmdb:(movie|series):[1-9][0-9]{0,18}|(netflix|prime-video|crunchyroll):[a-f0-9]{64})$`)
+var titleIDPattern = regexp.MustCompile(`^(tmdb:(movie|series):[1-9][0-9]{0,18}|(netflix|prime-video|crunchyroll|youtube):[a-f0-9]{64})$`)
 
 // IncludesProvider reports whether the provider belongs to the filtered report.
 func (filter Filter) IncludesProvider(provider Provider) bool {
@@ -535,6 +535,9 @@ func countingUnit(value Activity) string {
 	if value.Provider == Crunchyroll {
 		return "history entries"
 	}
+	if value.Provider == YouTube && value.Kind == ActivityEntry {
+		return "watch history entries"
+	}
 	switch value.Kind {
 	case ActivityEntry:
 		return "activity entries"
@@ -608,7 +611,7 @@ func ExportCSV(writer io.Writer, records []Record, filter Filter) error {
 	for _, record := range FilterRecords(records, filter) {
 		value := record.value
 		seconds, tmdbID, exportMediaType, runtime, imdbID, season := "", "", "", "", "", ""
-		if value.Provider == Crunchyroll || value.Metadata != nil {
+		if value.Provider == Crunchyroll || value.Provider == YouTube || value.Metadata != nil {
 			exportMediaType = mediaType(value)
 		}
 		if value.RecordedSeconds != nil {

@@ -55,6 +55,7 @@ type Workspace struct {
 	cancel                    context.CancelFunc
 	jobs                      map[string]*runningJob
 	uploads                   map[string]*runningJob
+	suggestions               map[string]*runningJob
 	closing                   bool
 }
 
@@ -133,6 +134,7 @@ func openWorkspace(
 		cancel:                    cancelWorkspace,
 		jobs:                      make(map[string]*runningJob),
 		uploads:                   make(map[string]*runningJob),
+		suggestions:               make(map[string]*runningJob),
 	}
 	if recoveryError := workspace.recoverDeletionCheckpoints(); recoveryError != nil {
 		cancelWorkspace()
@@ -162,13 +164,16 @@ func (workspace *Workspace) Close() error {
 	running := make(
 		[]*runningJob,
 		0,
-		len(workspace.jobs)+len(workspace.uploads),
+		len(workspace.jobs)+len(workspace.uploads)+len(workspace.suggestions),
 	)
 	for _, job := range workspace.jobs {
 		running = append(running, job)
 	}
 	for _, upload := range workspace.uploads {
 		running = append(running, upload)
+	}
+	for _, suggestion := range workspace.suggestions {
+		running = append(running, suggestion)
 	}
 	workspace.mutex.Unlock()
 	for _, operation := range running {
@@ -194,14 +199,14 @@ func (workspace *Workspace) Close() error {
 }
 
 // HasRunningOperations reports whether closing this workspace would interrupt
-// an upload, import, or enrichment operation.
+// an upload, import, mapping suggestion, or enrichment operation.
 func (workspace *Workspace) HasRunningOperations() bool {
 	if workspace == nil {
 		return false
 	}
 	workspace.mutex.Lock()
 	defer workspace.mutex.Unlock()
-	return len(workspace.jobs) != 0 || len(workspace.uploads) != 0
+	return len(workspace.jobs) != 0 || len(workspace.uploads) != 0 || len(workspace.suggestions) != 0
 }
 
 // Snapshot returns the current provider-owned workspace state.
@@ -404,7 +409,8 @@ func (workspace *Workspace) CreateTMDBGeneration(
 		currentSource.RecordsSHA256 != sourceGeneration.RecordsSHA256 ||
 		currentSource.AnalyticsSHA256 != sourceGeneration.AnalyticsSHA256 ||
 		currentSource.ActivityCount != sourceGeneration.ActivityCount ||
-		currentSource.UniqueTitleCount != sourceGeneration.UniqueTitleCount {
+		currentSource.UniqueTitleCount != sourceGeneration.UniqueTitleCount ||
+		currentSource.ExcludedUntitledRows != sourceGeneration.ExcludedUntitledRows {
 		return Generation{}, newLibraryError(
 			ErrorStaleSource,
 			sourceGenerationID,
@@ -424,6 +430,7 @@ func (workspace *Workspace) CreateTMDBGeneration(
 		State:                     GenerationStateEnriching,
 		ActivityCount:             sourceGeneration.ActivityCount,
 		UniqueTitleCount:          sourceGeneration.UniqueTitleCount,
+		ExcludedUntitledRows:      sourceGeneration.ExcludedUntitledRows,
 		StartDate:                 sourceGeneration.StartDate,
 		EndDate:                   sourceGeneration.EndDate,
 		CreatedAtMS:               nowMilliseconds,
@@ -834,6 +841,10 @@ func (workspace *Workspace) DeleteGeneration(
 		workspace.mutex.Unlock()
 		return newLibraryError(ErrorNotFound, generationID, 0, nil)
 	}
+	if generation.State == GenerationStateAwaitingMapping {
+		defer workspace.mutex.Unlock()
+		return workspace.failGenerationLocked(generationID, newLibraryError(ErrorCanceled, generationID, 0, context.Canceled))
+	}
 	wasBuilding := isBuildingState(generation.State)
 	if _, uploading := workspace.uploads[generationID]; uploading {
 		workspace.mutex.Unlock()
@@ -880,8 +891,8 @@ func (workspace *Workspace) DeleteGeneration(
 			workspace.mutex.Unlock()
 			return nil
 		}
-		workspace.mutex.Unlock()
-		return workspace.failGeneration(
+		defer workspace.mutex.Unlock()
+		return workspace.failGenerationLocked(
 			generationID,
 			newLibraryError(
 				ErrorCanceled,
@@ -965,10 +976,14 @@ func (workspace *Workspace) DeleteProvider(ctx context.Context) error {
 		workspace.mutex.Unlock()
 		return mutationError
 	}
-	jobs := make([]*runningJob, 0, len(workspace.jobs))
+	jobs := make([]*runningJob, 0, len(workspace.jobs)+len(workspace.suggestions))
 	for _, job := range workspace.jobs {
 		job.cancel()
 		jobs = append(jobs, job)
+	}
+	for _, suggestion := range workspace.suggestions {
+		suggestion.cancel()
+		jobs = append(jobs, suggestion)
 	}
 	workspace.mutex.Unlock()
 	for _, job := range jobs {
@@ -1048,13 +1063,22 @@ func (workspace *Workspace) runLocalImport(
 	if limitsError != nil {
 		return newLibraryError(ErrorIncomplete, generationID, 0, limitsError)
 	}
-	activities, parseError := netflix.ParseViewingActivity(ctx, sourceFile, csvLimits)
-	if parseError != nil {
-		return classifyCSVError(generationID, parseError)
+	firstDate, firstDateError := netflix.ParseISODate(fmt.Sprintf("%04d-01-01", product.MinNetflixViewingYear))
+	lastDate, lastDateError := netflix.ParseISODate(workspace.now().UTC().Format(time.DateOnly))
+	if dateError := errors.Join(firstDateError, lastDateError); dateError != nil {
+		return newLibraryError(ErrorIncomplete, generationID, 0, dateError)
+	}
+	viewingDates, rangeError := netflix.NewDateRange(firstDate, lastDate)
+	if rangeError != nil {
+		return newLibraryError(ErrorIncomplete, generationID, 0, rangeError)
+	}
+	imported, importError := parseLocalImport(ctx, generation, sourceFile, csvLimits, viewingDates)
+	if importError != nil {
+		return importError
 	}
 	records, validationError := workspace.validateLocalActivities(
 		generationID,
-		activities,
+		imported.Activities,
 	)
 	if validationError != nil {
 		return validationError
@@ -1071,7 +1095,7 @@ func (workspace *Workspace) runLocalImport(
 		}
 		return newLibraryError(code, generationID, 0, aggregateError)
 	}
-	if transitionError := workspace.recordImporting(generationID, analytics); transitionError != nil {
+	if transitionError := workspace.recordImporting(generationID, analytics, imported.ExcludedUntitledRows); transitionError != nil {
 		return transitionError
 	}
 	if workspace.beforeArtifactWrite != nil {
@@ -1124,26 +1148,15 @@ func (workspace *Workspace) validateLocalActivities(
 	generationID string,
 	activities []netflix.ViewingActivity,
 ) ([]netflix.ActivityRecord, error) {
-	minimumDate := fmt.Sprintf("%04d-01-01", product.MinNetflixViewingYear)
-	maximumDate := workspace.now().UTC().Format("2006-01-02")
 	titleIdentities := make(map[string]struct{})
 	records := make([]netflix.ActivityRecord, len(activities))
 	for activityIndex, activity := range activities {
-		dateISO := activity.Date().ISO()
-		if dateISO < minimumDate || dateISO > maximumDate {
-			return nil, newLibraryError(
-				ErrorInvalidDate,
-				generationID,
-				activityIndex+2,
-				errors.New("viewing date is outside the current product range"),
-			)
-		}
 		titleIdentities[activity.TitleIdentity().Key()] = struct{}{}
 		if len(titleIdentities) > product.MaxNetflixUniqueTitles {
 			return nil, newLibraryError(
 				ErrorLimitExceeded,
 				generationID,
-				activityIndex+2,
+				activity.SourceRow(),
 				errors.New("unique-title limit exceeded"),
 			)
 		}
@@ -1152,7 +1165,7 @@ func (workspace *Workspace) validateLocalActivities(
 			return nil, newLibraryError(
 				ErrorInvalidRow,
 				generationID,
-				activityIndex+2,
+				activity.SourceRow(),
 				recordError,
 			)
 		}
@@ -1164,6 +1177,7 @@ func (workspace *Workspace) validateLocalActivities(
 func (workspace *Workspace) recordImporting(
 	generationID string,
 	analytics netflix.Analytics,
+	excludedUntitledRows int,
 ) error {
 	workspace.mutex.Lock()
 	defer workspace.mutex.Unlock()
@@ -1179,6 +1193,7 @@ func (workspace *Workspace) recordImporting(
 		generation := &state.Generations[generationIndex]
 		generation.ActivityCount = analytics.ActivityCount
 		generation.UniqueTitleCount = analytics.UniqueTitleCount
+		generation.ExcludedUntitledRows = excludedUntitledRows
 		generation.StartDate = analytics.StartDate
 		generation.EndDate = analytics.EndDate
 		generation.RecordsSHA256 = ""
@@ -1267,26 +1282,26 @@ func (workspace *Workspace) failGeneration(
 	generationID string,
 	failure *Error,
 ) error {
-	if failure == nil {
-		failure = newLibraryError(ErrorIncomplete, generationID, 0, nil)
-	}
-	removalError := removeGenerationDirectory(workspace.root, generationID)
 	workspace.mutex.Lock()
 	defer workspace.mutex.Unlock()
-	if workspace.closing || workspace.context.Err() != nil {
+	return workspace.failGenerationLocked(generationID, failure)
+}
+
+func (workspace *Workspace) failGenerationLocked(generationID string, failure *Error) error {
+	if workspace.closing || workspace.repository.state.Deleting {
 		return nil
 	}
+	index, found := findGenerationIndex(workspace.repository.state, generationID)
+	if !found || !isBuildingState(workspace.repository.state.Generations[index].State) {
+		return nil
+	}
+	if suggestion := workspace.suggestions[generationID]; suggestion != nil {
+		suggestion.cancel()
+	}
+	removalError := removeGenerationDirectory(workspace.root, generationID)
 	nowMilliseconds := workspace.now().UTC().UnixMilli()
 	mutationError := workspace.repository.mutate(func(state *repositoryState) error {
-		generationIndex, found := findGenerationIndex(*state, generationID)
-		if !found {
-			return nil
-		}
-		generation := &state.Generations[generationIndex]
-		if generation.State == GenerationStateReady ||
-			generation.State == GenerationStateFailed {
-			return nil
-		}
+		generation := &state.Generations[index]
 		persistedFailure := &Failure{
 			Code: failure.Code(),
 			Row:  failure.Row(),
@@ -1294,6 +1309,8 @@ func (workspace *Workspace) failGeneration(
 		generation.RecordsSHA256 = ""
 		generation.AnalyticsSHA256 = ""
 		generation.EnrichmentCheckpointBytes = 0
+		generation.MappingProfile = nil
+		generation.ConfirmedMapping = nil
 		transitionGeneration(
 			generation,
 			GenerationStateFailed,
@@ -1320,8 +1337,21 @@ func (workspace *Workspace) dispatchLocalImportLocked(generationID string) {
 	job := &runningJob{cancel: cancelJob, done: make(chan struct{})}
 	workspace.jobs[generationID] = job
 	go func() {
+		defer cancelJob()
 		runError := workspace.runLocalImport(jobContext, generationID)
-		if runError != nil && workspace.context.Err() == nil {
+		workspace.mutex.Lock()
+		defer workspace.mutex.Unlock()
+		defer close(job.done)
+		delete(workspace.jobs, generationID)
+		var review *csvMappingRequired
+		if errors.As(runError, &review) && !workspace.closing && !workspace.repository.state.Deleting {
+			if cancellation := jobContext.Err(); cancellation != nil {
+				runError = newLibraryError(ErrorCanceled, generationID, 0, cancellation)
+			} else {
+				runError = workspace.pauseForCSVMappingLocked(generationID, review.profile)
+			}
+		}
+		if runError != nil {
 			var typedError *Error
 			if !errors.As(runError, &typedError) {
 				typedError = newLibraryError(
@@ -1331,12 +1361,8 @@ func (workspace *Workspace) dispatchLocalImportLocked(generationID string) {
 					runError,
 				)
 			}
-			_ = workspace.failGeneration(generationID, typedError)
+			_ = workspace.failGenerationLocked(generationID, typedError)
 		}
-		workspace.mutex.Lock()
-		delete(workspace.jobs, generationID)
-		close(job.done)
-		workspace.mutex.Unlock()
 	}()
 }
 
@@ -1390,6 +1416,16 @@ func (workspace *Workspace) recoverBuildingGeneration() error {
 		workspace.mutex.Lock()
 		workspace.dispatchTMDBEnrichmentLocked(buildingID)
 		workspace.mutex.Unlock()
+		return nil
+	}
+	if generation.State == GenerationStateAwaitingMapping {
+		sourceExists, sourceError := stagedSourceExists(workspace.root, buildingID)
+		if sourceError != nil {
+			return sourceError
+		}
+		if !sourceExists {
+			return workspace.failGeneration(buildingID, newLibraryError(ErrorIncomplete, buildingID, 0, nil))
+		}
 		return nil
 	}
 	if generation.State == GenerationStateReceiving {

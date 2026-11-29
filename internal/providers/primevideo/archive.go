@@ -7,20 +7,18 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/media"
 )
 
@@ -76,6 +74,7 @@ type Preview struct {
 	Datasets         []Dataset `json:"datasets"`
 	UnsupportedFiles []string  `json:"unsupported_files"`
 	SourceHash       string    `json:"source_hash"`
+	MappingHash      string    `json:"mapping_hash,omitempty"`
 }
 
 // Bundle is a fully validated import awaiting dataset selection.
@@ -94,6 +93,14 @@ func (bundle Bundle) Records() []media.Record { return slices.Clone(bundle.recor
 
 // ParseArchive validates the complete current recognized export without extracting files.
 func ParseArchive(ctx context.Context, encoded []byte) (Bundle, error) {
+	return ParseMappedArchive(ctx, encoded, nil)
+}
+
+// ParseMappedArchive validates each recognized dataset under its confirmed source fields.
+func ParseMappedArchive(ctx context.Context, encoded []byte, selections columnmapping.Confirmations) (Bundle, error) {
+	if err := ctx.Err(); err != nil {
+		return Bundle{}, newError("canceled", 0, err)
+	}
 	if int64(len(encoded)) > MaxUploadBytes {
 		return Bundle{}, newError("upload_too_large", 0, nil)
 	}
@@ -110,6 +117,10 @@ func ParseArchive(ctx context.Context, encoded []byte) (Bundle, error) {
 	}
 	digest := sha256.Sum256(encoded)
 	bundle := Bundle{preview: Preview{Datasets: []Dataset{}, UnsupportedFiles: []string{}, SourceHash: hex.EncodeToString(digest[:])}, records: []media.Record{}}
+	required := []columnmapping.Dataset{}
+	knownSchemas := make(map[string]columnmapping.Schema)
+	confirmed := columnmapping.Confirmations{}
+	count := 0
 	seen := make(map[string]bool)
 	var expanded uint64
 	for _, file := range archive.File {
@@ -136,18 +147,29 @@ func ParseArchive(ctx context.Context, encoded []byte) (Bundle, error) {
 		if strings.HasSuffix(name, "/") {
 			continue
 		}
-		header, recognized := schemas[name]
+		_, recognized := schemas[name]
 		if !recognized {
 			bundle.preview.UnsupportedFiles = append(bundle.preview.UnsupportedFiles, name)
 			continue
 		}
-		rows, err := readCSV(ctx, file, header)
+		schema := archiveSchema(name)
+		knownSchemas[schema.ID] = schema
+		parsed, err := readMappedCSV(ctx, file, schema, selections)
 		if err != nil {
 			return Bundle{}, err
 		}
-		if len(bundle.records)+len(rows) > MaxRows {
+		count += parsed.count
+		if count > MaxRows {
 			return Bundle{}, newError("limit_exceeded", 0, nil)
 		}
+		if parsed.review != nil {
+			required = append(required, *parsed.review)
+			continue
+		}
+		if _, selected := selections[schema.ID]; selected {
+			confirmed[schema.ID] = parsed.confirmed
+		}
+		rows := parsed.rows
 		kind, datasetID := fileKind(name)
 		dataset := Dataset{ID: datasetID, File: name, Rows: len(rows)}
 		for index, row := range rows {
@@ -174,54 +196,22 @@ func ParseArchive(ctx context.Context, encoded []byte) (Bundle, error) {
 	if !seen[viewingFile] {
 		return Bundle{}, newError("missing_viewing_history", 0, nil)
 	}
+	for id := range selections {
+		if _, exists := knownSchemas[id]; !exists {
+			return Bundle{}, newError("invalid_header", 1, nil)
+		}
+	}
+	if len(required) > 0 {
+		return Bundle{}, &columnmapping.Required{Datasets: required}
+	}
+	fingerprint, err := mappingFingerprint(knownSchemas, confirmed)
+	if err != nil {
+		return Bundle{}, fmt.Errorf("encode Prime field mapping identity: %w", err)
+	}
+	bundle.preview.MappingHash = fingerprint
 	slices.SortFunc(bundle.preview.Datasets, func(left, right Dataset) int { return strings.Compare(left.ID, right.ID) })
 	slices.Sort(bundle.preview.UnsupportedFiles)
 	return bundle, nil
-}
-
-func readCSV(ctx context.Context, file *zip.File, header []string) ([]map[string]string, error) {
-	reader, err := file.Open()
-	if err != nil {
-		return nil, newError("invalid_archive", 0, err)
-	}
-	contents, readErr := io.ReadAll(io.LimitReader(reader, int64(MaxExpandedBytes)+1))
-	closeErr := reader.Close()
-	if err = errors.Join(readErr, closeErr); err != nil {
-		return nil, newError("invalid_archive", 0, err)
-	}
-	if uint64(len(contents)) > MaxExpandedBytes || uint64(len(contents)) != file.UncompressedSize64 {
-		return nil, newError("limit_exceeded", 0, nil)
-	}
-	parser := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(contents), "\ufeff")))
-	columns, err := parser.Read()
-	if err != nil || !slices.Equal(columns, header) {
-		return nil, newError("invalid_header", 1, err)
-	}
-	result := []map[string]string{}
-	for {
-		if err = ctx.Err(); err != nil {
-			return nil, newError("canceled", 0, err)
-		}
-		fields, err := parser.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, newError("invalid_csv", len(result)+2, err)
-		}
-		if len(result) >= MaxRows {
-			return nil, newError("limit_exceeded", len(result)+2, nil)
-		}
-		row := make(map[string]string, len(columns))
-		for index, field := range fields {
-			if len(field) > MaxFieldBytes || !utf8.ValidString(field) || strings.ContainsRune(field, 0) {
-				return nil, newError("invalid_field", len(result)+2, nil)
-			}
-			row[columns[index]] = field
-		}
-		result = append(result, row)
-	}
-	return result, nil
 }
 
 func fileKind(name string) (media.Kind, string) {
@@ -311,7 +301,7 @@ func parseRecord(file string, rowNumber int, kind media.Kind, row map[string]str
 		value.Device = normalized(row["Device Model"])
 		value.AudioLanguage = normalized(row["Audio Language Code"])
 		value.SubtitleLanguage = normalized(row["Subtitle Language Code"])
-		for _, column := range []string{"Start Point Seconds", "End Point Seconds", "Seconds Paused", "Pause Count", "Rewind Count", "Fast Forward Count", "Seconds Buffered", "Buffer Count", "Error Count", "Fatal Error Count", "Dropped Frame Count", "Average Bandwidth", "Video Duration in 1080p", "Video Duration in 2K", "Video Duration in 4K", "Video Duration in 720p", "Video Duration in Full-SD", "Video Duration in SD", "Video Duration in Sub-SD"} {
+		for _, column := range playbackNumericFields {
 			if _, err := parseSeconds(row[column]); err != nil {
 				return media.Record{}, err
 			}
@@ -336,7 +326,7 @@ func parseRecord(file string, rowNumber int, kind media.Kind, row map[string]str
 		if value.OfferType != "RENTAL" && value.OfferType != "PURCHASE" {
 			return media.Record{}, errors.New("invalid offer type")
 		}
-		for _, column := range []string{"Grant Time", "Rental Expiry Time", "Rental Playback Start Time"} {
+		for _, column := range purchaseTimestampFields {
 			if _, err := parseTimestamp(row[column]); err != nil {
 				return media.Record{}, err
 			}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/privatepath"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/product"
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix"
 )
 
 const maxRepositoryStateBytes int64 = 8 * 1024 * 1024
@@ -355,7 +356,8 @@ func validateRepositoryState(state repositoryState) error {
 			sourceGeneration.State != GenerationStateReady ||
 			sourceGeneration.AnalysisLevel != AnalysisLevelLocal ||
 			sourceGeneration.RecordsSHA256 != generation.SourceRecordsSHA256 ||
-			sourceGeneration.AnalyticsSHA256 != generation.SourceAnalyticsSHA256 {
+			sourceGeneration.AnalyticsSHA256 != generation.SourceAnalyticsSHA256 ||
+			sourceGeneration.ExcludedUntitledRows != generation.ExcludedUntitledRows {
 			return invalidStatePersistence("TMDB generation source is missing, stale, or not local")
 		}
 	}
@@ -424,6 +426,19 @@ func validateGenerationState(generation generationState) error {
 	if !validGenerationState(generation.State) {
 		return invalidStatePersistence("lifecycle state is invalid")
 	}
+	if generation.State == GenerationStateAwaitingMapping {
+		if generation.MappingProfile == nil || generation.MappingProfile.SampledRows == 0 || netflix.MappingDataset(*generation.MappingProfile).Validate() != nil {
+			return invalidStatePersistence("pending CSV mapping profile is invalid")
+		}
+	} else if generation.MappingProfile != nil {
+		return invalidStatePersistence("CSV mapping profile exists outside review")
+	}
+	if generation.ConfirmedMapping != nil {
+		if generation.AnalysisLevel != AnalysisLevelLocal || netflix.ValidateConfirmedMapping(*generation.ConfirmedMapping) != nil ||
+			(generation.State != GenerationStateValidating && generation.State != GenerationStateImporting && generation.State != GenerationStateReady) {
+			return invalidStatePersistence("confirmed CSV mapping is invalid")
+		}
+	}
 	if generation.CreatedAtMS <= 0 ||
 		generation.UpdatedAtMS < generation.CreatedAtMS ||
 		generation.CompletedAtMS < 0 ||
@@ -431,6 +446,9 @@ func validateGenerationState(generation generationState) error {
 		generation.UniqueTitleCount < 0 ||
 		generation.UniqueTitleCount > generation.ActivityCount ||
 		generation.ActivityCount > product.MaxNetflixViewingRows ||
+		generation.ExcludedUntitledRows < 0 ||
+		generation.ExcludedUntitledRows > product.MaxNetflixViewingRows-generation.ActivityCount ||
+		(generation.ActivityCount == 0 && generation.ExcludedUntitledRows != 0) ||
 		generation.UniqueTitleCount > product.MaxNetflixUniqueTitles {
 		return invalidStatePersistence("generation counts or timestamps are invalid")
 	}
@@ -480,6 +498,7 @@ func validateGenerationState(generation generationState) error {
 		generation.Events[0].State != GenerationStateEnriching ||
 		generation.State == GenerationStateReceiving ||
 		generation.State == GenerationStateValidating ||
+		generation.State == GenerationStateAwaitingMapping ||
 		generation.State == GenerationStateImporting {
 		return invalidStatePersistence("TMDB generation lifecycle is invalid")
 	}
@@ -502,7 +521,7 @@ func validateGenerationState(generation generationState) error {
 	hasHashes := validSHA256(generation.RecordsSHA256) &&
 		validSHA256(generation.AnalyticsSHA256)
 	switch generation.State {
-	case GenerationStateReceiving, GenerationStateValidating:
+	case GenerationStateReceiving, GenerationStateValidating, GenerationStateAwaitingMapping:
 		if generation.ActivityCount != 0 ||
 			generation.UniqueTitleCount != 0 ||
 			generation.StartDate != "" ||
@@ -570,7 +589,10 @@ func validLifecycleTransition(
 			next == GenerationStateFailed
 	case GenerationStateValidating:
 		return next == GenerationStateImporting ||
+			next == GenerationStateAwaitingMapping ||
 			next == GenerationStateFailed
+	case GenerationStateAwaitingMapping:
+		return next == GenerationStateValidating || next == GenerationStateFailed
 	case GenerationStateImporting:
 		return next == GenerationStateReady ||
 			next == GenerationStateFailed
@@ -624,6 +646,7 @@ func validGenerationState(state GenerationState) bool {
 	switch state {
 	case GenerationStateReceiving,
 		GenerationStateValidating,
+		GenerationStateAwaitingMapping,
 		GenerationStateImporting,
 		GenerationStateEnriching,
 		GenerationStateReady,
@@ -637,6 +660,7 @@ func validGenerationState(state GenerationState) bool {
 func isBuildingState(state GenerationState) bool {
 	return state == GenerationStateReceiving ||
 		state == GenerationStateValidating ||
+		state == GenerationStateAwaitingMapping ||
 		state == GenerationStateImporting ||
 		state == GenerationStateEnriching
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/product"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/enrichment"
@@ -35,12 +36,13 @@ const (
 type GenerationState string
 
 const (
-	GenerationStateReceiving  GenerationState = "receiving"
-	GenerationStateValidating GenerationState = "validating"
-	GenerationStateImporting  GenerationState = "importing"
-	GenerationStateEnriching  GenerationState = "enriching"
-	GenerationStateReady      GenerationState = "ready"
-	GenerationStateFailed     GenerationState = "failed"
+	GenerationStateReceiving       GenerationState = "receiving"
+	GenerationStateValidating      GenerationState = "validating"
+	GenerationStateAwaitingMapping GenerationState = "awaiting_mapping"
+	GenerationStateImporting       GenerationState = "importing"
+	GenerationStateEnriching       GenerationState = "enriching"
+	GenerationStateReady           GenerationState = "ready"
+	GenerationStateFailed          GenerationState = "failed"
 )
 
 // ErrorCode is the closed generation and repository failure identity.
@@ -125,28 +127,29 @@ type Failure struct {
 
 // Generation is the reader-facing immutable lifecycle snapshot.
 type Generation struct {
-	ID                  string          `json:"id"`
-	SourceGenerationID  string          `json:"source_generation_id,omitempty"`
-	AnalysisLevel       AnalysisLevel   `json:"analysis_level"`
-	State               GenerationState `json:"state"`
-	ActivityCount       int             `json:"activity_count"`
-	UniqueTitleCount    int             `json:"unique_title_count"`
-	StartDate           string          `json:"start_date,omitempty"`
-	EndDate             string          `json:"end_date,omitempty"`
-	CreatedAt           string          `json:"created_at"`
-	UpdatedAt           string          `json:"updated_at"`
-	CompletedAt         string          `json:"completed_at,omitempty"`
-	Failure             *Failure        `json:"failure,omitempty"`
-	Locale              string          `json:"locale,omitempty"`
-	TMDBClientIdentity  string          `json:"tmdb_client_identity,omitempty"`
-	TMDBMatcherIdentity string          `json:"tmdb_matcher_identity,omitempty"`
-	TMDBCacheIdentity   string          `json:"tmdb_cache_identity,omitempty"`
-	CompletedTitleCount int             `json:"completed_title_count"`
-	MatchedTitleCount   int             `json:"matched_title_count"`
-	ReviewTitleCount    int             `json:"review_title_count"`
-	UnmatchedTitleCount int             `json:"unmatched_title_count"`
-	CacheHitTitleCount  int             `json:"cache_hit_title_count"`
-	ProgressPercent     int             `json:"progress_percent"`
+	ID                   string          `json:"id"`
+	SourceGenerationID   string          `json:"source_generation_id,omitempty"`
+	AnalysisLevel        AnalysisLevel   `json:"analysis_level"`
+	State                GenerationState `json:"state"`
+	ActivityCount        int             `json:"activity_count"`
+	UniqueTitleCount     int             `json:"unique_title_count"`
+	ExcludedUntitledRows int             `json:"excluded_untitled_rows,omitempty"`
+	StartDate            string          `json:"start_date,omitempty"`
+	EndDate              string          `json:"end_date,omitempty"`
+	CreatedAt            string          `json:"created_at"`
+	UpdatedAt            string          `json:"updated_at"`
+	CompletedAt          string          `json:"completed_at,omitempty"`
+	Failure              *Failure        `json:"failure,omitempty"`
+	Locale               string          `json:"locale,omitempty"`
+	TMDBClientIdentity   string          `json:"tmdb_client_identity,omitempty"`
+	TMDBMatcherIdentity  string          `json:"tmdb_matcher_identity,omitempty"`
+	TMDBCacheIdentity    string          `json:"tmdb_cache_identity,omitempty"`
+	CompletedTitleCount  int             `json:"completed_title_count"`
+	MatchedTitleCount    int             `json:"matched_title_count"`
+	ReviewTitleCount     int             `json:"review_title_count"`
+	UnmatchedTitleCount  int             `json:"unmatched_title_count"`
+	CacheHitTitleCount   int             `json:"cache_hit_title_count"`
+	ProgressPercent      int             `json:"progress_percent"`
 }
 
 // ProviderState is the compact backend-owned workspace state.
@@ -215,6 +218,7 @@ type Events struct {
 // Activity is one current generation record exposed by the paged API.
 type Activity struct {
 	Index                int64     `json:"index"`
+	SourceRow            int       `json:"-"`
 	RawTitle             string    `json:"title"`
 	RawDate              string    `json:"date"`
 	DateISO              string    `json:"date_iso"`
@@ -289,34 +293,37 @@ type repositoryState struct {
 }
 
 type generationState struct {
-	ID                        string          `json:"id"`
-	SourceGenerationID        string          `json:"source_generation_id,omitempty"`
-	AnalysisLevel             AnalysisLevel   `json:"analysis_level"`
-	State                     GenerationState `json:"state"`
-	ActivityCount             int             `json:"activity_count"`
-	UniqueTitleCount          int             `json:"unique_title_count"`
-	StartDate                 string          `json:"start_date,omitempty"`
-	EndDate                   string          `json:"end_date,omitempty"`
-	RecordsSHA256             string          `json:"records_sha256,omitempty"`
-	AnalyticsSHA256           string          `json:"analytics_sha256,omitempty"`
-	CreatedAtMS               int64           `json:"created_at_ms"`
-	UpdatedAtMS               int64           `json:"updated_at_ms"`
-	CompletedAtMS             int64           `json:"completed_at_ms,omitempty"`
-	Failure                   *Failure        `json:"failure,omitempty"`
-	Events                    []eventState    `json:"events"`
-	Locale                    string          `json:"locale,omitempty"`
-	TMDBAuthorizationIdentity string          `json:"tmdb_authorization_identity,omitempty"`
-	TMDBClientIdentity        string          `json:"tmdb_client_identity,omitempty"`
-	TMDBMatcherIdentity       string          `json:"tmdb_matcher_identity,omitempty"`
-	TMDBCacheIdentity         string          `json:"tmdb_cache_identity,omitempty"`
-	SourceRecordsSHA256       string          `json:"source_records_sha256,omitempty"`
-	SourceAnalyticsSHA256     string          `json:"source_analytics_sha256,omitempty"`
-	CompletedTitleCount       int             `json:"completed_title_count"`
-	MatchedTitleCount         int             `json:"matched_title_count"`
-	ReviewTitleCount          int             `json:"review_title_count"`
-	UnmatchedTitleCount       int             `json:"unmatched_title_count"`
-	CacheHitTitleCount        int             `json:"cache_hit_title_count"`
-	EnrichmentCheckpointBytes int64           `json:"enrichment_checkpoint_bytes"`
+	ID                        string                   `json:"id"`
+	SourceGenerationID        string                   `json:"source_generation_id,omitempty"`
+	AnalysisLevel             AnalysisLevel            `json:"analysis_level"`
+	State                     GenerationState          `json:"state"`
+	ActivityCount             int                      `json:"activity_count"`
+	UniqueTitleCount          int                      `json:"unique_title_count"`
+	ExcludedUntitledRows      int                      `json:"excluded_untitled_rows,omitempty"`
+	StartDate                 string                   `json:"start_date,omitempty"`
+	EndDate                   string                   `json:"end_date,omitempty"`
+	RecordsSHA256             string                   `json:"records_sha256,omitempty"`
+	AnalyticsSHA256           string                   `json:"analytics_sha256,omitempty"`
+	CreatedAtMS               int64                    `json:"created_at_ms"`
+	UpdatedAtMS               int64                    `json:"updated_at_ms"`
+	CompletedAtMS             int64                    `json:"completed_at_ms,omitempty"`
+	Failure                   *Failure                 `json:"failure,omitempty"`
+	MappingProfile            *columnmapping.Profile   `json:"mapping_profile,omitempty"`
+	ConfirmedMapping          *columnmapping.Confirmed `json:"confirmed_mapping,omitempty"`
+	Events                    []eventState             `json:"events"`
+	Locale                    string                   `json:"locale,omitempty"`
+	TMDBAuthorizationIdentity string                   `json:"tmdb_authorization_identity,omitempty"`
+	TMDBClientIdentity        string                   `json:"tmdb_client_identity,omitempty"`
+	TMDBMatcherIdentity       string                   `json:"tmdb_matcher_identity,omitempty"`
+	TMDBCacheIdentity         string                   `json:"tmdb_cache_identity,omitempty"`
+	SourceRecordsSHA256       string                   `json:"source_records_sha256,omitempty"`
+	SourceAnalyticsSHA256     string                   `json:"source_analytics_sha256,omitempty"`
+	CompletedTitleCount       int                      `json:"completed_title_count"`
+	MatchedTitleCount         int                      `json:"matched_title_count"`
+	ReviewTitleCount          int                      `json:"review_title_count"`
+	UnmatchedTitleCount       int                      `json:"unmatched_title_count"`
+	CacheHitTitleCount        int                      `json:"cache_hit_title_count"`
+	EnrichmentCheckpointBytes int64                    `json:"enrichment_checkpoint_bytes"`
 }
 
 type eventState struct {
@@ -338,6 +345,7 @@ type eventState struct {
 type persistedRecord struct {
 	Contract             string    `json:"contract"`
 	Index                int64     `json:"index"`
+	SourceRow            int       `json:"source_row,omitempty"`
 	RawTitle             string    `json:"title"`
 	RawDate              string    `json:"date"`
 	DateISO              string    `json:"date_iso"`
@@ -430,27 +438,28 @@ func cloneFailure(failure *Failure) *Failure {
 
 func (generation generationState) snapshot() Generation {
 	return Generation{
-		ID:                  generation.ID,
-		SourceGenerationID:  generation.SourceGenerationID,
-		AnalysisLevel:       generation.AnalysisLevel,
-		State:               generation.State,
-		ActivityCount:       generation.ActivityCount,
-		UniqueTitleCount:    generation.UniqueTitleCount,
-		StartDate:           generation.StartDate,
-		EndDate:             generation.EndDate,
-		CreatedAt:           timestamp(generation.CreatedAtMS),
-		UpdatedAt:           timestamp(generation.UpdatedAtMS),
-		CompletedAt:         timestamp(generation.CompletedAtMS),
-		Failure:             cloneFailure(generation.Failure),
-		Locale:              generation.Locale,
-		TMDBClientIdentity:  generation.TMDBClientIdentity,
-		TMDBMatcherIdentity: generation.TMDBMatcherIdentity,
-		TMDBCacheIdentity:   generation.TMDBCacheIdentity,
-		CompletedTitleCount: generation.CompletedTitleCount,
-		MatchedTitleCount:   generation.MatchedTitleCount,
-		ReviewTitleCount:    generation.ReviewTitleCount,
-		UnmatchedTitleCount: generation.UnmatchedTitleCount,
-		CacheHitTitleCount:  generation.CacheHitTitleCount,
+		ID:                   generation.ID,
+		SourceGenerationID:   generation.SourceGenerationID,
+		AnalysisLevel:        generation.AnalysisLevel,
+		State:                generation.State,
+		ActivityCount:        generation.ActivityCount,
+		UniqueTitleCount:     generation.UniqueTitleCount,
+		ExcludedUntitledRows: generation.ExcludedUntitledRows,
+		StartDate:            generation.StartDate,
+		EndDate:              generation.EndDate,
+		CreatedAt:            timestamp(generation.CreatedAtMS),
+		UpdatedAt:            timestamp(generation.UpdatedAtMS),
+		CompletedAt:          timestamp(generation.CompletedAtMS),
+		Failure:              cloneFailure(generation.Failure),
+		Locale:               generation.Locale,
+		TMDBClientIdentity:   generation.TMDBClientIdentity,
+		TMDBMatcherIdentity:  generation.TMDBMatcherIdentity,
+		TMDBCacheIdentity:    generation.TMDBCacheIdentity,
+		CompletedTitleCount:  generation.CompletedTitleCount,
+		MatchedTitleCount:    generation.MatchedTitleCount,
+		ReviewTitleCount:     generation.ReviewTitleCount,
+		UnmatchedTitleCount:  generation.UnmatchedTitleCount,
+		CacheHitTitleCount:   generation.CacheHitTitleCount,
 		ProgressPercent: progressPercent(
 			generation.CompletedTitleCount,
 			generation.UniqueTitleCount,
