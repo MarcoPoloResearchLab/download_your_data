@@ -9,7 +9,7 @@ Select all services or one service with the same date and title filters.
 ## Inputs
 
 Netflix accepts a profile CSV with the current `Title` and `Date` columns.
-The browser uses one file picker for Netflix and Crunchyroll CSV files and Prime Video ZIP archives.
+**Add files** accepts Netflix and Crunchyroll CSV files and Prime Video ZIP archives. **Crunchyroll CSV** accepts one captured Crunchyroll history file.
 Netflix retains each supplied calendar date.
 
 Crunchyroll accepts the captured profile history CSV defined in the [Crunchyroll source contract](crunchyroll-provider-plan.md).
@@ -86,6 +86,7 @@ A series match joins series history without confirmation of episode identity.
 
 Crunchyroll keeps source title identities without external title queries.
 Episode rows group by the supplied collection and use the Crunchyroll watch ID for the distinct episode count.
+Movies and theatrical specials use the watch ID for title identity so a renamed item keeps its history together.
 The source has no season field.
 The `Movie` format counts as a movie, `Episode` counts as series activity, and `Theatrical special` keeps an unknown shared media type.
 The status text remains available as source evidence. Recorded watch time and completion remain unknown.
@@ -126,6 +127,7 @@ Crunchyroll keeps one active snapshot. The digest covers each source field and r
 Enrichment keeps completed title checkpoints.
 The browser resumes pending Prime analysis automatically after restart.
 Cancellation removes pending data and preserves the active generation.
+Canceling a Prime Video file transfer clears its pending generation before the next upload.
 Provider deletion removes Prime records and title results.
 Complete workspace deletion removes all provider data for the authenticated user.
 
@@ -135,6 +137,7 @@ Logs, browser persistence, shared caches, and static artifacts exclude private r
 Route changes and sign-out cancel browser requests and remove private confirmation dialogs.
 
 Filter values remain available through tab changes and automatic updates.
+The workspace revalidates provider state and the report when the browser tab becomes visible or reconnects.
 The browser keeps filters only in memory.
 Route changes and sign-out remove the filters.
 The browser supplies progress, cancellation, and retry without title-service names or setup prompts.
@@ -168,9 +171,11 @@ Mutations require the current Origin and CSRF authorization.
 | `GET` | `/api/viewing-history/export` | Complete filtered CSV |
 
 Crunchyroll GET and PUT return the current revision and a strong ETag. Use that quoted ETag in `If-Match` for replacement or deletion. The empty provider has revision `empty`.
+The status endpoint reuses validated generation summaries for unchanged files.
 The API returns HTTP 428 for a missing precondition, 412 for a stale revision, 409 while a writer holds the provider lease, and 422 for invalid CSV.
 
 Report filters are `provider`, `timezone`, `start_date`, `end_date`, `title`, `title_id`, `kind`, `match_status`, and `media_type`.
+Provider-filtered reports and CSV exports read only the selected provider. If Crunchyroll history is unavailable, the workspace shows a service error and users can still select Netflix or Prime Video.
 `limit` defaults to 100 and has a maximum of 200.
 Activities use descending display dates and timestamps, then ascending source identities.
 Titles use descending activity counts, then ascending title identities.
