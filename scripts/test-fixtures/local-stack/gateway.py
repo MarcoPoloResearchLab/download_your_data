@@ -7,10 +7,20 @@ import urllib.parse
 
 listen_host, listen_port_text = sys.argv[1].rsplit(":", 1)
 application_origin = urllib.parse.urlparse(sys.argv[2])
+expected_origin = sys.argv[3]
+expected_tenant = sys.argv[4]
 
 
 class GatewayHandler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
+    def do_GET(self) -> None:
+        if self.path in {"/auth/session", "/me", "/api/me"}:
+            if (
+                self.headers.get("Origin") != expected_origin
+                or self.headers.get("X-TAuth-Tenant") != expected_tenant
+            ):
+                self.send_response(http.client.BAD_REQUEST)
+                self.end_headers()
+                return
         if self.path == "/auth/session":
             self.send_response(http.client.NO_CONTENT)
             self.end_headers()
@@ -43,7 +53,7 @@ class GatewayHandler(http.server.BaseHTTPRequestHandler):
         finally:
             connection.close()
 
-    def log_message(self, _format, *_arguments):
+    def log_message(self, _format: str, *_arguments: object) -> None:
         return
 
 

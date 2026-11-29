@@ -10,6 +10,15 @@ async page => {
   await page.locator('.media-workspace').waitFor().catch(async failure=>{
     throw new Error(`${failure.message}; page errors: ${errors.join('; ')}; notices: ${(await page.locator('[role="alert"],.notice').allTextContents()).join('; ')}`);
   });
+  const crunchyrollImport = page.getByRole('button', {name: 'Crunchyroll CSV', exact: true});
+  assert(await crunchyrollImport.isVisible(), 'empty viewing history exposes the Crunchyroll CSV import');
+  await page.setViewportSize({width: 320, height: 900});
+  assert(await crunchyrollImport.isVisible(), 'Crunchyroll CSV import is visible on narrow displays');
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+    'empty viewing history overflows on narrow displays'
+  );
+  await page.setViewportSize({width: 1440, height: 1000});
   await page.locator('[data-media-action="add-files"]').click();
   await page.locator('#media-files').setInputFiles('__VIEWING_CSV__');
   await page.waitForFunction(()=>document.querySelector('[data-media-chart="genres"] .bar-row'));
@@ -78,8 +87,24 @@ async page => {
   await page.waitForFunction(()=>document.querySelector('[role="alert"]')?.textContent.includes('Choose one file'));
   assert(netflixReplacements===0&&crunchyrollUploads===0,'malformed Crunchyroll header created a provider replacement');
   page.off('request',trackNetflixReplacement);
-  await page.locator('[data-media-action="add-files"]').click();
-  await selectCrunchyrollFile();
+  await page.locator('.media-workspace .back-link[href="#catalog"]').click();
+  await page.locator('.catalog').waitFor();
+  await page.locator('.provider-card[data-entry-id="crunchyroll-profile"] .provider-analysis-action').click();
+  await page.locator('.media-workspace').waitFor();
+  await page.waitForFunction(() =>
+    location.hash === '#app/viewing-history?import=crunchyroll' &&
+    document.activeElement?.textContent === 'Crunchyroll CSV'
+  );
+  assert(await page.locator('.media-upload').isVisible(), 'catalog Crunchyroll import opens the upload panel with existing sources');
+  const [crunchyrollFileChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    crunchyrollImport.press('Enter')
+  ]);
+  await crunchyrollFileChooser.setFiles({
+    name: 'crunchyroll.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(crunchyrollCSV, 'utf8')
+  });
   await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='4');
   await page.locator('[data-media-provider="crunchyroll"]').click();
   await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='2');
