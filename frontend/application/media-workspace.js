@@ -34,7 +34,6 @@ let netflix = null;
 let filter = newFilter();
 let view = 'overview',
   busy = false,
-  uploading = false,
   error = '',
   enabled = false,
   uploadOpen = false,
@@ -45,6 +44,8 @@ let pollTimer = 0,
   filterTimer = 0;
 /** @type {AbortController|null} */
 let controller = null;
+/** @type {AbortController|null} */
+let uploadTransfer = null;
 let redraw = () => {},
   disposeCharts = () => {};
 let locale = 'en';
@@ -63,6 +64,8 @@ const LOCALE_TO_TITLE_LANGUAGE = {
   ru: 'ru-RU'
 };
 const VIEWS = ['overview', 'history'];
+const MEDIA_FILE_INPUT = 'media-files';
+const CRUNCHYROLL_FILE_INPUT = 'crunchyroll-file';
 const PROVIDER_NAMES = Object.freeze({
   netflix: 'Netflix',
   'prime-video': 'Prime Video',
@@ -91,26 +94,49 @@ function resetPagination() {
 function providerName(provider) {
   return PROVIDER_NAMES[provider];
 }
-function updateProviders(providers) {
-  if (
-    prime?.active_generation?.id !== providers[0].active_generation?.id ||
-    netflix?.active_generation?.id !== providers[1].active_generation?.id ||
-    crunchyroll?.revision !== providers[2].revision
-  )
+function includesProvider(provider) {
+  return filter.provider === 'all' || filter.provider === provider;
+}
+function updateProviders([nextPrime, nextNetflix, nextCrunchyroll]) {
+  const revisions = [
+    ['prime-video', prime?.active_generation?.id, nextPrime.active_generation?.id],
+    ['netflix', netflix?.active_generation?.id, nextNetflix.active_generation?.id],
+    [CRUNCHYROLL_PROVIDER, crunchyroll?.revision, nextCrunchyroll?.revision]
+  ];
+  if (revisions.some(([provider, previous, next]) =>
+    includesProvider(provider) && previous !== next
+  ))
     resetPagination();
-  [prime, netflix, crunchyroll] = providers;
+  [prime, netflix, crunchyroll] = [nextPrime, nextNetflix, nextCrunchyroll];
 }
 function loadProviders(signal) {
   return Promise.all([
     getPrimeProvider(signal),
     getNetflixProvider(signal),
-    getCrunchyrollProvider(signal)
+    getCrunchyrollProvider(signal).catch((failure) => {
+      if (signal.aborted || failure.name === 'AbortError') throw failure;
+      return null;
+    })
   ]);
+}
+async function reloadAnalysisProviders(signal) {
+  const [nextPrime, nextNetflix] = await Promise.all([
+    getPrimeProvider(signal),
+    getNetflixProvider(signal)
+  ]);
+  if (!signal.aborted && enabled)
+    updateProviders([nextPrime, nextNetflix, crunchyroll]);
+}
+function revalidateVisibleWorkspace() {
+  if (document.visibilityState === 'visible') void refresh().catch(showError);
 }
 export function clearMediaWorkspace() {
   enabled = false;
+  document.removeEventListener('visibilitychange', revalidateVisibleWorkspace);
+  window.removeEventListener('online', revalidateVisibleWorkspace);
   controller?.abort();
   controller = null;
+  uploadTransfer = null;
   window.clearTimeout(pollTimer);
   window.clearTimeout(filterTimer);
   disposeCharts();
@@ -122,7 +148,6 @@ export function clearMediaWorkspace() {
   crunchyroll = null;
   netflix = null;
   busy = false;
-  uploading = false;
   error = '';
   view = 'overview';
   filter = newFilter();
@@ -141,9 +166,6 @@ export async function hydrateMediaWorkspace(signal, currentLocale, importProvide
   const providers = await loadProviders(signal);
   if (signal.aborted || !enabled) return;
   updateProviders(providers);
-  const currentReport = await getMediaReport(filter, signal);
-  if (signal.aborted || !enabled) return;
-  report = currentReport;
   if (importProvider === CRUNCHYROLL_PROVIDER) uploadOpen = true;
   try {
     await advanceAnalysis(signal);
@@ -151,6 +173,10 @@ export async function hydrateMediaWorkspace(signal, currentLocale, importProvide
     if (failure.name === 'AbortError') throw failure;
     error = 'analysis_failed';
   }
+  await loadReport(signal);
+  if (signal.aborted || !enabled) return;
+  document.addEventListener('visibilitychange', revalidateVisibleWorkspace);
+  window.addEventListener('online', revalidateVisibleWorkspace);
   schedulePoll();
 }
 function running() {
@@ -169,6 +195,7 @@ function schedulePoll() {
     }, 750);
 }
 async function advanceAnalysis(signal) {
+  let analysisChanged = false;
   try {
     const pending = prime?.building_generation;
     if (pending?.state === 'awaiting_confirmation') {
@@ -177,12 +204,12 @@ async function advanceAnalysis(signal) {
         .map((dataset) => dataset.id);
       if (!datasets.includes('viewing'))
         throw new Error('viewing dataset is required');
+      analysisChanged = true;
       await confirmPrimeSelection(pending.id, datasets, '', signal);
-      const providers = await loadProviders(signal);
-      if (signal.aborted || !enabled) return;
-      updateProviders(providers);
+      await reloadAnalysisProviders(signal);
     } else if (pending?.state === 'enriching' && !resumed.has(pending.id)) {
       resumed.add(pending.id);
+      analysisChanged = true;
       await createPrimeGeneration(signal, {
         analysis_level: 'tmdb',
         source_generation_id: pending.source_generation_id,
@@ -193,6 +220,7 @@ async function advanceAnalysis(signal) {
     if (failure.name === 'AbortError') throw failure;
     error = 'analysis_failed';
   }
+  if (signal.aborted || !enabled) return;
   for (const provider of ['netflix', 'prime-video']) {
     const snapshot = provider === 'netflix' ? netflix : prime;
     const active = snapshot?.active_generation;
@@ -225,6 +253,7 @@ async function advanceAnalysis(signal) {
       continue;
     }
     try {
+      analysisChanged = true;
       if (provider === 'netflix')
         await createTMDBGeneration(
           active.id,
@@ -244,9 +273,7 @@ async function advanceAnalysis(signal) {
       error = 'analysis_failed';
     }
   }
-  const providers = await loadProviders(signal);
-  if (signal.aborted || !enabled) return;
-  updateProviders(providers);
+  if (analysisChanged) await reloadAnalysisProviders(signal);
 }
 async function refresh() {
   if (!enabled || busy) {
@@ -266,19 +293,34 @@ async function refresh() {
     error = 'analysis_failed';
   }
   if (request.signal.aborted || !enabled) return;
-  let currentReport;
-  try {
-    currentReport = await getMediaReport(filter, request.signal, cursor);
-  } catch (failure) {
-    if (failure.code !== 'stale_cursor' || !cursor) throw failure;
-    resetPagination();
-    currentReport = await getMediaReport(filter, request.signal);
-  }
+  await loadReport(request.signal);
   if (request.signal.aborted || !enabled) return;
-  report = currentReport;
-  if (error === 'request_failed') error = '';
   redraw();
   schedulePoll();
+}
+async function loadReport(signal) {
+  if (!crunchyroll && includesProvider(CRUNCHYROLL_PROVIDER)) {
+    report = null;
+    if (error === 'request_failed') error = '';
+    return;
+  }
+  try {
+    let currentReport;
+    try {
+      currentReport = await getMediaReport(filter, signal, cursor);
+    } catch (failure) {
+      if (signal.aborted || failure.code !== 'stale_cursor' || !cursor) throw failure;
+      resetPagination();
+      currentReport = await getMediaReport(filter, signal);
+    }
+    if (signal.aborted || !enabled) return;
+    report = currentReport;
+    if (error === 'request_failed') error = '';
+  } catch (failure) {
+    if (signal.aborted || failure.name === 'AbortError') return;
+    report = null;
+    error = 'request_failed';
+  }
 }
 function showError(failure) {
   if (!enabled || failure.name === 'AbortError') return;
@@ -359,6 +401,11 @@ function metric(text, value, key, note = '') {
 export function renderMediaWorkspace(common, currentLocale, onRender) {
   locale = currentLocale;
   const copy = {...common, ...MEDIA_COPY[locale]};
+  const activeProviders = [
+    ['netflix', netflix],
+    ['prime-video', prime],
+    [CRUNCHYROLL_PROVIDER, crunchyroll]
+  ].filter(([, snapshot]) => snapshot?.active_generation);
   disposeCharts();
   redraw = () => {
     const active = document.activeElement;
@@ -407,20 +454,25 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
     )
   );
   if (error) {
-    const text =
-      error === 'analysis_failed'
-        ? copy.analysisFailed
-        : error === 'invalid_files'
-          ? copy.invalidFiles
-          : error === 'revision_conflict'
-            ? copy.revisionConflict
-            : error === 'request_failed'
-              ? copy.error_notice
-              : copy.importFailed;
+    const notices = {
+      analysis_failed: copy.analysisFailed,
+      invalid_files: copy.invalidFiles,
+      invalid_crunchyroll_file: copy.invalidCrunchyrollFile,
+      revision_conflict: copy.revisionConflict,
+      request_failed: copy.error_notice,
+      import_failed: copy.importFailed
+    };
+    const text = notices[error];
     root.append(element('p', {class: 'notice', role: 'alert', text}));
     if (error === 'analysis_failed')
       root.append(button(copy.retry, 'retry-analysis'));
   }
+  if (!crunchyroll)
+    root.append(element('p', {
+      class: 'notice',
+      role: 'alert',
+      text: copy.crunchyrollUnavailable
+    }));
   const failed =
     prime?.building_generation?.state === 'failed' ||
     Boolean(
@@ -437,7 +489,8 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
       }),
       button(copy.retry, 'retry-analysis')
     );
-  if (uploadOpen || !report?.sources.length) root.append(renderUpload(copy));
+  if (uploadOpen || !activeProviders.length)
+    root.append(renderUpload(copy, activeProviders.length > 0));
   if (busy || running()) {
     const progress = element(
       'section',
@@ -453,7 +506,7 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
       ['netflix', netflix],
       ['prime-video', prime]
     ])
-      if (snapshot?.building_generation)
+      if (snapshot?.building_generation && !uploadTransfer)
         progress.append(
           button(
             `${copy.cancel} · ${providerName(provider)}`,
@@ -461,18 +514,18 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
             {disabled: false}
           )
         );
-    if (uploading)
+    if (uploadTransfer && !uploadTransfer.signal.aborted)
       progress.append(button(copy.cancel, 'cancel-upload', {disabled: false}));
     root.append(progress);
   }
-  if (report?.sources.length) {
+  if (activeProviders.length) {
     root.append(
       element(
         'div',
         {class: 'media-import-status'},
         element('span', {
-          text: report.sources
-            .map((source) => providerName(source.provider))
+          text: activeProviders
+            .map(([provider]) => providerName(provider))
             .join(' + ')
         }),
         button(copy.manageFiles, 'manage-files', {
@@ -480,8 +533,10 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
         })
       )
     );
-    if (manageOpen) root.append(renderManagement(copy));
+    if (manageOpen) root.append(renderManagement(copy, activeProviders));
     root.append(renderFilters(copy));
+  }
+  if (report && activeProviders.length) {
     const tabs = element('nav', {
       class: 'workspace-tabs',
       role: 'tablist',
@@ -574,9 +629,10 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
   });
   root.addEventListener('change', (event) => {
     const target = /** @type {HTMLInputElement} */ (event.target);
-    if (target.id === 'media-files' && target.files?.length) {
+    if ([MEDIA_FILE_INPUT, CRUNCHYROLL_FILE_INPUT].includes(target.id) && target.files?.length) {
       const files = Array.from(target.files);
-      void uploadFiles(files).catch(showError);
+      const expectedProvider = target.id === CRUNCHYROLL_FILE_INPUT ? CRUNCHYROLL_PROVIDER : '';
+      void uploadFiles(files, expectedProvider).catch(showError);
     } else if (target.matches('select[data-media-filter]')) {
       filter = {...filter, [target.name]: target.value};
       resetPagination();
@@ -595,12 +651,19 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
   });
   return root;
 }
-function renderUpload(copy) {
+function renderUpload(copy, canClose) {
   const files = element('input', {
-    id: 'media-files',
+    id: MEDIA_FILE_INPUT,
     type: 'file',
     accept: '.csv,.zip,text/csv,application/zip',
     multiple: true,
+    disabled: busy
+  });
+  const crunchyrollFile = element('input', {
+    id: CRUNCHYROLL_FILE_INPUT,
+    type: 'file',
+    accept: '.csv,text/csv',
+    hidden: true,
     disabled: busy
   });
   const crunchyrollImport = element('button', {
@@ -610,7 +673,7 @@ function renderUpload(copy) {
     'data-media-import': CRUNCHYROLL_PROVIDER,
     text: `${providerName(CRUNCHYROLL_PROVIDER)} CSV`
   });
-  crunchyrollImport.addEventListener('click', () => files.click());
+  crunchyrollImport.addEventListener('click', () => crunchyrollFile.click());
   return element(
     'section',
     {class: 'panel media-upload', 'aria-label': copy.uploadTitle},
@@ -622,12 +685,13 @@ function renderUpload(copy) {
         'div',
         {class: 'page-heading-actions'},
         crunchyrollImport,
-        report?.sources.length
+        canClose
           ? button(copy.close, 'close-upload', {class: 'button button-quiet'})
           : null
       )
     ),
-    field(copy.uploadHint, 'media-files', files),
+    field(copy.uploadHint, MEDIA_FILE_INPUT, files),
+    crunchyrollFile,
     element(
       'div',
       {class: 'media-guides'},
@@ -770,35 +834,30 @@ function renderHistory(panel, copy) {
     )
   );
 }
-function renderManagement(copy) {
+function renderManagement(copy, activeProviders) {
   const root = element('section', {
     class: 'panel media-management',
     'aria-label': copy.manageFiles
   });
-  for (const [provider, snapshot] of [
-    ['netflix', netflix],
-    ['prime-video', prime],
-    ['crunchyroll', crunchyroll]
-  ])
-    if (snapshot?.active_generation)
-      root.append(
+  for (const [provider, snapshot] of activeProviders)
+    root.append(
+      element(
+        'div',
+        {class: 'media-file'},
         element(
-          'div',
-          {class: 'media-file'},
-          element(
-            'span',
-            {},
-            element('strong', {text: providerName(provider)}),
-            element('small', {
-              text: snapshot.active_generation.profile_label || ''
-            })
-          ),
-          button(copy.replaceFile, 'add-files'),
-          button(copy.deleteData, `delete-${provider}`, {
-            class: 'button button-danger'
+          'span',
+          {},
+          element('strong', {text: providerName(provider)}),
+          element('small', {
+            text: snapshot.active_generation.profile_label || ''
           })
-        )
-      );
+        ),
+        button(copy.replaceFile, 'add-files'),
+        button(copy.deleteData, `delete-${provider}`, {
+          class: 'button button-danger'
+        })
+      )
+    );
   return root;
 }
 function renderAbout(copy) {
@@ -870,72 +929,91 @@ async function confirmDeletion(copy, provider) {
     cancel.focus();
   });
 }
-async function uploadFiles(files) {
+async function uploadFiles(files, expectedProvider) {
   if (busy || !enabled) return;
   busy = true;
-  uploading = true;
   error = '';
   uploadOpen = false;
   controller?.abort();
   const request = new AbortController();
+  const transfer = new AbortController();
+  const stopTransfer = () => transfer.abort();
+  request.signal.addEventListener('abort', stopTransfer, {once: true});
   controller = request;
+  uploadTransfer = transfer;
+  let cancelPending;
+  let refreshNeeded = false;
   redraw();
   try {
     const providers = await Promise.all(files.map(importProvider));
-    if (request.signal.aborted || !enabled || controller !== request) return;
-    if (
-      providers.includes('invalid') ||
-      new Set(providers).size !== providers.length
-    ) {
-      error = 'invalid_files';
+    if (transfer.signal.aborted) return;
+    const valid = expectedProvider
+      ? providers.length === 1 && providers[0] === expectedProvider
+      : !providers.includes('invalid') && new Set(providers).size === providers.length;
+    if (!valid) {
+      error = expectedProvider ? 'invalid_crunchyroll_file' : 'invalid_files';
       uploadOpen = true;
       return;
     }
+    refreshNeeded = true;
     for (let index = 0; index < files.length; index++) {
-      if (request.signal.aborted || !enabled || controller !== request) return;
+      if (transfer.signal.aborted) return;
       const provider = providers[index];
       suspended.delete(provider);
       if (provider === 'netflix') {
         const generation = await createLocalGeneration(request.signal);
-        if (request.signal.aborted || !enabled) return;
+        cancelPending = () => cancelGeneration(generation.id, request.signal);
+        if (transfer.signal.aborted) return;
         netflix = {...netflix, building_generation: generation};
         redraw();
         await uploadViewingActivity(
           generation.id,
           files[index],
-          request.signal
+          transfer.signal
         );
       } else if (provider === 'prime-video') {
         const generation = await createPrimeGeneration(request.signal);
-        if (request.signal.aborted || !enabled) return;
+        cancelPending = () => cancelPrimeGeneration(generation.id, request.signal);
+        if (transfer.signal.aborted) return;
         prime = {...prime, building_generation: generation};
         redraw();
-        await uploadPrimeArchive(generation.id, files[index], request.signal);
+        await uploadPrimeArchive(generation.id, files[index], transfer.signal);
       } else {
         const current =
-          crunchyroll || await getCrunchyrollProvider(request.signal);
-        if (request.signal.aborted || !enabled || controller !== request) return;
+          crunchyroll || await getCrunchyrollProvider(transfer.signal);
+        if (transfer.signal.aborted) return;
         const imported = await uploadCrunchyrollHistory(
           files[index],
           current.revision,
-          request.signal
+          transfer.signal
         );
-        if (request.signal.aborted || !enabled || controller !== request) return;
+        if (transfer.signal.aborted) return;
         if (crunchyroll?.revision !== imported.revision) resetPagination();
         crunchyroll = imported;
       }
+      if (transfer.signal.aborted) return;
+      cancelPending = null;
     }
   } catch (failure) {
-    if (failure.name === 'AbortError') return;
+    if (transfer.signal.aborted || failure.name === 'AbortError') return;
     error = failure.status === 412 ? 'revision_conflict' : 'import_failed';
   } finally {
+    request.signal.removeEventListener('abort', stopTransfer);
+    // Keep the create request alive after Cancel so cleanup targets its exact generation.
+    if (controller === request && transfer.signal.aborted && cancelPending) {
+      try {
+        await cancelPending();
+      } catch (failure) {
+        if (!request.signal.aborted && failure.status !== 404) error = 'import_failed';
+      }
+    }
     if (controller === request) {
       busy = false;
-      uploading = false;
+      uploadTransfer = null;
       redraw();
+      if (refreshNeeded || transfer.signal.aborted) await refresh();
     }
   }
-  if (!request.signal.aborted && enabled) await refresh();
 }
 /** @param {File} file @returns {Promise<string>} */
 async function importProvider(file) {
@@ -955,19 +1033,16 @@ async function importProvider(file) {
 }
 async function perform(action, copy) {
   if (action === 'cancel-upload') {
-    if (!uploading) return;
-    controller?.abort();
-    busy = false;
-    uploading = false;
-    error = '';
-    redraw();
-    await refresh();
+    if (uploadTransfer) {
+      uploadTransfer.abort();
+      redraw();
+    }
     return;
   }
   if (action === 'add-files') {
     uploadOpen = true;
     redraw();
-    document.getElementById('media-files')?.focus();
+    document.getElementById(MEDIA_FILE_INPUT)?.focus();
     return;
   }
   if (action === 'close-upload') {
@@ -995,7 +1070,7 @@ async function perform(action, copy) {
     await refresh();
     return;
   }
-  if (busy && !action.startsWith('cancel-')) return;
+  if (busy && (uploadTransfer || !action.startsWith('cancel-'))) return;
   const provider = action.endsWith('crunchyroll')
     ? 'crunchyroll'
     : action.endsWith('netflix')
