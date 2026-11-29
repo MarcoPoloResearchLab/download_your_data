@@ -19,6 +19,11 @@ import (
 const DefaultPageSize = 100
 const MaxPageSize = 200
 
+// ReportContract identifies the shared report schema and collection semantics.
+const ReportContract = "viewing-history-report-v3"
+
+const historyTitleCollection = "history-titles"
+
 // Filter is validated at the HTTP boundary and shared by report and export.
 type Filter struct {
 	Provider    string `json:"provider"`
@@ -125,13 +130,14 @@ type PeriodCount struct {
 	Count  int    `json:"count"`
 }
 
-// Title groups only accepted identities across services.
+// Title groups records by source identity or an accepted cross-service identity.
 type Title struct {
 	ID          string     `json:"id"`
 	Title       string     `json:"title"`
 	MediaType   string     `json:"media_type"`
 	MatchStatus string     `json:"match_status"`
 	Activities  int        `json:"activities"`
+	LatestDate  string     `json:"latest_date"`
 	Providers   []Provider `json:"providers"`
 	Metadata    *Metadata  `json:"metadata,omitempty"`
 }
@@ -264,15 +270,15 @@ func Build(records []Record, filter Filter, cursor string, titleCursor string, l
 	if err != nil {
 		return Report{}, err
 	}
-	groups := titles(filtered)
-	titleOffset, err := pageOffset(titleCursor, revision, filterIdentity, "titles", len(groups))
+	groups := groupTitles(filtered, nil)
+	titleOffset, err := pageOffset(titleCursor, revision, filterIdentity, historyTitleCollection, len(groups))
 	if err != nil {
 		return Report{}, err
 	}
 	titleEnd := min(titleOffset+limit, len(groups))
-	report := Report{Contract: "viewing-history-report-v2", Filter: filter, Overview: aggregate(filtered), Sources: sourceSummaries(records, filter), Titles: groups[titleOffset:titleEnd], Records: []Activity{}, Revision: revision}
+	report := Report{Contract: ReportContract, Filter: filter, Overview: aggregate(filtered), Sources: sourceSummaries(records, filter), Titles: groups[titleOffset:titleEnd], Records: []Activity{}, Revision: revision}
 	if titleEnd < len(groups) {
-		report.NextTitlesCursor = nextPageCursor(revision, filterIdentity, "titles", titleEnd)
+		report.NextTitlesCursor = nextPageCursor(revision, filterIdentity, historyTitleCollection, titleEnd)
 	}
 	end := min(offset+limit, len(filtered))
 	for _, record := range filtered[offset:end] {
@@ -325,42 +331,40 @@ func identity(value Activity) string {
 	}
 	return string(value.Provider) + ":" + value.TitleIdentity
 }
-func titles(records []Record) []Title {
-	groups := make(map[string]*Title)
+
+// groupTitles retains the record order, so the most recent included entry leads each group.
+func groupTitles(records []Record, include func(Record) bool) []Title {
+	positions := make(map[string]int)
+	groups := []Title{}
 	for _, record := range records {
-		if !record.IsConsumption() {
+		if include != nil && !include(record) {
 			continue
 		}
 		value := record.value
-		if value.TitleStatus == "unavailable" {
-			continue
-		}
 		key := identity(value)
-		group, ok := groups[key]
+		position, ok := positions[key]
 		if !ok {
-			group = &Title{ID: key, Title: value.SearchTitle, MediaType: mediaType(value), MatchStatus: value.MatchStatus, Providers: []Provider{}, Metadata: record.Snapshot().Metadata}
-			if value.Metadata != nil {
-				group.Title = value.Metadata.Title
+			group := Title{
+				ID: key, Title: value.SearchTitle, MediaType: mediaType(value), MatchStatus: value.MatchStatus,
+				LatestDate: value.Date, Metadata: record.Snapshot().Metadata,
 			}
-			groups[key] = group
+			if group.Metadata != nil {
+				group.Title = group.Metadata.Title
+			}
+			position = len(groups)
+			positions[key] = position
+			groups = append(groups, group)
 		}
+		group := &groups[position]
 		group.Activities++
 		if !slices.Contains(group.Providers, value.Provider) {
 			group.Providers = append(group.Providers, value.Provider)
 		}
 	}
-	result := []Title{}
 	for _, group := range groups {
 		slices.Sort(group.Providers)
-		result = append(result, *group)
 	}
-	slices.SortFunc(result, func(left, right Title) int {
-		if left.Activities != right.Activities {
-			return right.Activities - left.Activities
-		}
-		return strings.Compare(left.ID, right.ID)
-	})
-	return result
+	return groups
 }
 func aggregate(records []Record) Overview {
 	result := Overview{MediaTypes: []Count{}, MonthlyMedia: []PeriodCount{}, GenresByWeekday: []PeriodCount{}, GenresByYear: []PeriodCount{}, OriginalLanguages: []Count{}, SourceRecordCount: len(records), Services: []Service{}, Months: []Month{}, MatchCoverage: []Count{}, Exclusions: []Count{}, Weekdays: []Count{}, TopTitles: []Title{}, Genres: []Count{}, Devices: []Count{}, AudioLanguages: []Count{}, SubtitleLanguages: []Count{}}
@@ -464,7 +468,15 @@ func aggregate(records []Record) Overview {
 			subtitles[value.SubtitleLanguage]++
 		}
 	}
-	groups := titles(records)
+	groups := groupTitles(records, func(record Record) bool {
+		return record.IsConsumption() && record.value.TitleStatus == "present"
+	})
+	slices.SortFunc(groups, func(left, right Title) int {
+		if left.Activities != right.Activities {
+			return right.Activities - left.Activities
+		}
+		return strings.Compare(left.ID, right.ID)
+	})
 	result.EpisodeCount = len(episodes)
 	result.UniqueTitleCount = len(groups)
 	for _, title := range groups {

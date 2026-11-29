@@ -52,7 +52,9 @@ func testMediaBrowserWorkspaceContract(testContext *testing.T) {
 	}
 	crunchyrollCSV := "\ufeff\"history_date\",\"series_or_collection\",\"title\",\"crunchyroll_status\",\"format\",\"crunchyroll_url\"\r\n" +
 		"2026-02-03,Synthetic Anime,First Episode,Watched,Episode,https://www.crunchyroll.com/watch/G00000001/first-episode\r\n" +
-		"2026-02-04,Synthetic Movie,Synthetic Movie,15m left,Movie,https://www.crunchyroll.com/watch/G00000002/synthetic-movie\r\n"
+		"2026-02-04,Synthetic Anime,Second Episode,Watched,Episode,https://www.crunchyroll.com/watch/G00000002/second-episode\r\n" +
+		"2026-02-05,Synthetic Anime,Synthetic Movie,15m left,Movie,https://www.crunchyroll.com/watch/G00000003/synthetic-movie\r\n" +
+		"2026-02-06,Synthetic Anime,Synthetic Movie,Watched,Movie,https://www.crunchyroll.com/watch/G00000003/synthetic-movie\r\n"
 	crunchyrollFile, err := os.Create(crunchyrollPath)
 	if err != nil {
 		testContext.Fatal(err)
