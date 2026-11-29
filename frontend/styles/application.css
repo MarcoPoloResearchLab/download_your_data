@@ -1783,6 +1783,45 @@ code {
   overflow-wrap: normal;
 }
 
+.media-history-titles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.media-history-title {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.media-history-title > summary {
+  padding: 10px 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.media-history-title > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+
+.media-history-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-inline-start: 12px;
+  color: var(--muted);
+}
+
+.media-history-entries {
+  padding: 0 12px 12px;
+}
+
 .media-pagination {
   display: flex;
   gap: 12px;

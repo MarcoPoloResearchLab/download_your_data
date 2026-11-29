@@ -90,7 +90,7 @@ export function resetAPI() {
 /** @typedef {{file:string,row:number,generation_id:string,collection?:string,format?:string,status?:string,url?:string}} MediaSource */
 /** @typedef {{id:string,provider:string,kind:string,title:string,raw_title:string,title_status:string,date:string,date_precision:string,timestamp?:string,end_timestamp?:string,interval_status?:string,recorded_seconds:number|null,completion:string,content_type:string,profile_type:string,profile_label?:string,autoplay:boolean|null,deleted:boolean|null,device?:string,audio_language?:string,subtitle_language?:string,offer_type?:string,description?:string,source:MediaSource,search_title:string,title_identity:string,match_status:string,series_title?:string,season_number?:number,episode_title?:string,episode_identity?:string,metadata?:{tmdb_id:number,media_type:string,title:string,runtime_minutes?:number}}} MediaActivity */
 /** @typedef {{label:string,count:number}} MediaCount */
-/** @typedef {{id:string,title:string,media_type:string,match_status:string,activities:number,providers:string[]}} MediaTitle */
+/** @typedef {{id:string,title:string,media_type:string,match_status:string,activities:number,latest_date:string,providers:string[]}} MediaTitle */
 /** @typedef {{period:string,label:string,count:number}} MediaPeriodCount */
 /** @typedef {{contract:string,filter:Record<string,string>,overview:{activity_count:number,source_record_count:number,unique_title_count:number,accepted_title_count:number,unresolved_title_count:number,movie_titles:number,series_titles:number,episode_count:number,unavailable_title_records:number,recorded_seconds:number,timed_records:number,unknown_duration_records:number,zero_duration_records:number,rentals:number,purchases:number,purchase_records_with_playback:number,services:{provider:string,unit:string,activities:number,recorded_seconds:number,timed_records:number}[],months:{month:string,provider:string,count:number}[],media_types:MediaCount[],monthly_media:MediaPeriodCount[],genres_by_weekday:MediaPeriodCount[],genres_by_year:MediaPeriodCount[],original_languages:MediaCount[],weekdays:MediaCount[],top_titles:MediaTitle[],genres:MediaCount[],match_coverage:MediaCount[],exclusions:MediaCount[],devices:MediaCount[],audio_languages:MediaCount[],subtitle_languages:MediaCount[]},titles:MediaTitle[],sources:{provider:string,generation_id:string,records:number,start_date:string,end_date:string}[],records:MediaActivity[],next_cursor:string,next_titles_cursor:string,revision:string}} MediaReport */
 /** @typedef {{id:string,file:string,rows:number,start_date?:string,end_date?:string}} PrimeDataset */
@@ -144,6 +144,7 @@ function validateMediaTitle(title) {
   assertString(title.id,'media title identity');
   if (!MEDIA_TITLE_ID.test(title.id)) throw new Error('invalid media title identity');
   assertString(title.title,'media title');
+  assertString(title.latest_date,'media title latest date');
   requireMember(title.media_type,MEDIA_TITLE_TYPES,'media title type');
   requireMember(title.match_status,MEDIA_MATCHES,'media title match');
   assertArray(title.providers,'media title providers');
@@ -303,7 +304,7 @@ export async function getMediaReport(filter,signal,cursor = '',titlesCursor = ''
   if (titlesCursor) parameters.set('titles_cursor',titlesCursor);
   const payload = await requestJSON(`${HISTORY_PATH}?${parameters}`,{signal});
   assertObject(payload,'media report');
-  if (payload.contract !== 'viewing-history-report-v2') throw new Error('invalid media report contract');
+  if (payload.contract !== 'viewing-history-report-v3') throw new Error('invalid media report contract');
   assertObject(payload.filter,'media filter');
   for (const key of ['provider','timezone','start_date','end_date','title','title_id','kind','match_status','media_type']) assertString(payload.filter[key],`media filter ${key}`);
   assertObject(payload.overview,'media overview');

@@ -26,6 +26,12 @@ import {CRUNCHYROLL_PROVIDER} from './routing.js';
 
 /** @type {import('./api.js').MediaReport|null} */
 let report = null;
+/** @typedef {import('./api.js').MediaReport} MediaReport */
+/** @typedef {import('./api.js').MediaTitle} MediaTitle */
+/** @typedef {import('./api.js').MediaActivity} MediaActivity */
+/** @typedef {{records: MediaActivity[], next: string, failed: boolean, request: AbortController|null, render: () => void}} HistoryEntries */
+/** @type {Map<string, HistoryEntries>} */
+const expandedTitles = new Map();
 /** @type {import('./api.js').PrimeSnapshot|null} */
 let prime = null;
 /** @type {import('./api.js').CrunchyrollSnapshot|null} */
@@ -49,9 +55,9 @@ let uploadTransfer = null;
 let redraw = () => {},
   disposeCharts = () => {};
 let locale = 'en';
-let cursor = '';
+let titlesCursor = '';
 /** @type {string[]} */
-let cursors = [];
+let titleCursors = [];
 const attempted = new Set();
 const suspended = new Set();
 const resumed = new Set();
@@ -88,8 +94,13 @@ function newFilter() {
   };
 }
 function resetPagination() {
-  cursor = '';
-  cursors = [];
+  titlesCursor = '';
+  titleCursors = [];
+  clearExpandedTitles();
+}
+function clearExpandedTitles() {
+  for (const entries of expandedTitles.values()) entries.request?.abort();
+  expandedTitles.clear();
 }
 function providerName(provider) {
   return PROVIDER_NAMES[provider];
@@ -300,6 +311,7 @@ async function refresh() {
 }
 async function loadReport(signal) {
   if (!crunchyroll && includesProvider(CRUNCHYROLL_PROVIDER)) {
+    clearExpandedTitles();
     report = null;
     if (error === 'request_failed') error = '';
     return;
@@ -307,17 +319,23 @@ async function loadReport(signal) {
   try {
     let currentReport;
     try {
-      currentReport = await getMediaReport(filter, signal, cursor);
+      currentReport = await getMediaReport(filter, signal, '', titlesCursor);
     } catch (failure) {
-      if (signal.aborted || failure.code !== 'stale_cursor' || !cursor) throw failure;
+      if (signal.aborted || failure.code !== 'stale_cursor' || !titlesCursor) throw failure;
       resetPagination();
       currentReport = await getMediaReport(filter, signal);
     }
     if (signal.aborted || !enabled) return;
+    if (
+      report?.revision !== currentReport.revision ||
+      JSON.stringify(report.filter) !== JSON.stringify(currentReport.filter) ||
+      report.titles[0]?.id !== currentReport.titles[0]?.id
+    ) clearExpandedTitles();
     report = currentReport;
     if (error === 'request_failed') error = '';
   } catch (failure) {
     if (signal.aborted || failure.name === 'AbortError') return;
+    clearExpandedTitles();
     report = null;
     error = 'request_failed';
   }
@@ -409,19 +427,16 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
   disposeCharts();
   redraw = () => {
     const active = document.activeElement;
-    const restore =
-      active instanceof HTMLInputElement &&
-      Boolean(active.closest('.media-workspace'));
-    const selection = restore
+    const restore = active?.closest('.media-workspace') &&
+      (active instanceof HTMLInputElement || active.hasAttribute('data-media-history-focus'));
+    const selection = restore && active instanceof HTMLInputElement
       ? [active.selectionStart, active.selectionEnd]
       : null;
     onRender();
     if (restore) {
-      const replacement = /** @type {HTMLInputElement|null} */ (
-        document.getElementById(active.id)
-      );
+      const replacement = document.getElementById(active.id);
       replacement?.focus({preventScroll: true});
-      if (replacement && selection[0] !== null && selection[1] !== null)
+      if (replacement instanceof HTMLInputElement && selection && selection[0] !== null && selection[1] !== null)
         replacement.setSelectionRange(selection[0], selection[1]);
     }
   };
@@ -596,6 +611,7 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
     const tab = target.closest('[data-media-view]');
     if (tab) {
       view = tab.getAttribute('data-media-view');
+      if (view !== 'history') clearExpandedTitles();
       redraw();
       document.getElementById(`media-tab-${view}`)?.focus();
       return;
@@ -620,7 +636,6 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
     const target = /** @type {HTMLInputElement} */ (event.target);
     if (!target.matches('[data-media-filter]')) return;
     filter = {...filter, [target.name]: target.value};
-    delete filter['title_id'];
     resetPagination();
     window.clearTimeout(filterTimer);
     filterTimer = window.setTimeout(() => {
@@ -786,13 +801,131 @@ function renderFilters(copy) {
   return root;
 }
 function renderHistory(panel, copy) {
+  const currentReport = report;
+  if (!currentReport.titles.length) {
+    panel.append(element('p', {class: 'empty-copy', text: copy.empty_results}));
+    return;
+  }
+  const titles = element('ul', {class: 'media-history-titles'});
+  for (const title of currentReport.titles) {
+    titles.append(element('li', {}, renderHistoryTitle(title, currentReport, copy)));
+  }
   panel.append(
-    table(
-      [copy.date, copy.provider, copy.title, copy.watchTime, copy.details],
-      report.records.map((record) => [
+    titles,
+    element(
+      'div',
+      {class: 'media-pagination'},
+      button(copy.previous, 'previous', {disabled: busy || !titleCursors.length}),
+      button(copy.next, 'next', {disabled: busy || !currentReport.next_titles_cursor})
+    )
+  );
+}
+
+/** @param {MediaTitle} title @param {MediaReport} currentReport */
+function renderHistoryTitle(title, currentReport, copy) {
+  const id = `media-history-${title.id}`;
+  const summary = element(
+    'summary',
+    {id, 'data-media-history-focus': ''},
+    element('strong', {text: title.title || copy.unknownTitle}),
+    element(
+      'small',
+      {class: 'media-history-meta'},
+      element('span', {text: copy[title.media_type]}),
+      element('span', {text: title.providers.map(providerName).join(' · ')}),
+      element('time', {datetime: title.latest_date, text: title.latest_date}),
+      element('span', {text: `${copy.activities} ${number(title.activities)}`})
+    )
+  );
+  const contents = element('div', {class: 'media-history-entries'});
+  const disclosure = document.createElement('details');
+  disclosure.className = 'media-history-title';
+  disclosure.setAttribute('data-media-history-title', title.media_type);
+  disclosure.append(summary, contents);
+  const renderEntries = () => {
+    const entries = expandedTitles.get(title.id);
+    if (!disclosure.open || !entries) return;
+    const controlID = `${id}-load`;
+    const restore = document.activeElement?.id === controlID;
+    contents.replaceChildren();
+    if (entries.records.length) contents.append(renderHistoryEntries(entries.records, copy));
+    if (entries.failed) contents.append(element('p', {role: 'alert', text: copy.error_notice}));
+    if (entries.request && !entries.records.length && !entries.next)
+      contents.append(element('p', {role: 'status', text: copy.loading}));
+    let control = null;
+    if (entries.next || entries.failed) {
+      control = element('button', {
+        id: controlID,
+        type: 'button',
+        class: 'button button-quiet',
+        'data-media-history-focus': '',
+        'aria-disabled': String(Boolean(entries.request)),
+        text: entries.request ? copy.loading : entries.failed ? copy.retry : copy.load_more
+      });
+      control.addEventListener('click', () => void loadHistoryEntries(title.id, entries, currentReport));
+      contents.append(control);
+    }
+    if (restore) (control ?? summary).focus({preventScroll: true});
+  };
+  const openEntries = expandedTitles.get(title.id);
+  if (openEntries) {
+    disclosure.open = true;
+    openEntries.render = renderEntries;
+    renderEntries();
+  }
+  disclosure.addEventListener('toggle', () => {
+    if (!disclosure.isConnected) return;
+    const entries = expandedTitles.get(title.id);
+    if (disclosure.open && !entries) {
+      const opened = {records: [], next: '', failed: false, request: null, render: renderEntries};
+      expandedTitles.set(title.id, opened);
+      void loadHistoryEntries(title.id, opened, currentReport);
+    } else if (!disclosure.open && entries) {
+      entries.request?.abort();
+      expandedTitles.delete(title.id);
+      contents.replaceChildren();
+    }
+  });
+  return disclosure;
+}
+
+/** @param {string} titleID @param {HistoryEntries} entries @param {MediaReport} currentReport */
+async function loadHistoryEntries(titleID, entries, currentReport) {
+  if (entries.request) return;
+  const request = new AbortController();
+  entries.request = request;
+  entries.failed = false;
+  entries.render();
+  try {
+    const page = await getMediaReport({...currentReport.filter, title_id: titleID}, request.signal, entries.next);
+    if (request.signal.aborted) return;
+    if (page.revision !== currentReport.revision) {
+      entries.failed = true;
+      void refresh().catch(showError);
+      return;
+    }
+    entries.records.push(...page.records);
+    entries.next = page.next_cursor;
+  } catch (failure) {
+    if (request.signal.aborted) return;
+    entries.failed = true;
+    if (failure.code === 'stale_cursor') void refresh().catch(showError);
+  } finally {
+    if (!request.signal.aborted) {
+      entries.request = null;
+      entries.render();
+    }
+  }
+}
+
+/** @param {MediaActivity[]} records */
+function renderHistoryEntries(records, copy) {
+  return table(
+      [copy.title, copy.date, copy.provider, copy.watchTime, copy.details],
+      records.map((record) => [
+        record.episode_title || record.title || copy.unknownTitle,
         record.date,
         providerName(record.provider),
-        record.metadata?.title || record.title || copy.unknownTitle,
         record.recorded_seconds === null
           ? copy.unknown
           : duration(record.recorded_seconds),
@@ -825,13 +958,6 @@ function renderHistory(panel, copy) {
         )
       ]),
       'media-records'
-    ),
-    element(
-      'div',
-      {class: 'media-pagination'},
-      button(copy.previous, 'previous', {disabled: busy || !cursors.length}),
-      button(copy.next, 'next', {disabled: busy || !report.next_cursor})
-    )
   );
 }
 function renderManagement(copy, activeProviders) {
@@ -1064,9 +1190,14 @@ async function perform(action, copy) {
   }
   if (action === 'next' || action === 'previous') {
     if (action === 'next') {
-      cursors.push(cursor);
-      cursor = report.next_cursor;
-    } else cursor = cursors.pop();
+      if (!report?.next_titles_cursor || titlesCursor === report.next_titles_cursor) return;
+      titleCursors.push(titlesCursor);
+      titlesCursor = report.next_titles_cursor;
+    } else {
+      if (!titleCursors.length) return;
+      titlesCursor = titleCursors.pop();
+    }
+    clearExpandedTitles();
     await refresh();
     return;
   }
