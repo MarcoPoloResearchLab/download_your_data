@@ -12,9 +12,14 @@ provider remains entirely on that provider's own site.
 
 ## Current routes
 
+**Find your data** groups export guides and tools by the data you need. Search
+by service or data type. Amazon order history, Prime Video viewing history,
+Facebook posts and photos, and Facebook messages link to the relevant
+selection in their full export guides.
+
 | Surface | Route | Authentication | Protected API |
 | --- | --- | --- | --- |
-| Provider catalog | `#catalog` | No | No |
+| Find your data | `#catalog` | No | No |
 | Provider guide | `#guide/{provider}` | No | No |
 | Resource library | `/resources/` | No | No |
 | Tools | `/tools/` | No | No |
@@ -47,7 +52,7 @@ inventory, evidence model, indexing rules, and publication boundary.
 | Platform | Surface Type | Primary Input / Scope | Capabilities & Status |
 | --- | --- | --- | --- |
 | **Netflix** | Interactive Workspace & Guide | Viewing activity CSV (`Title`, `Date`) | **Shared Workspace (`#app/viewing-history`) & Guide (`#guide/netflix`)** — Automatic CSV import and title analysis, six charts, shared filters, history, CSV export, and provider deletion. |
-| **Crunchyroll** | Shared Workspace | [Captured profile-history CSV](docs/crunchyroll-provider-plan.md) | **Shared Workspace (`#app/viewing-history`)** — CSV import, history and source status, shared filters, CSV export, and provider deletion. |
+| **Crunchyroll** | Format Help & Shared Workspace | [Captured profile-history CSV](docs/crunchyroll-provider-plan.md) | **CSV Format (`#guide/crunchyroll`) & Import (`#app/viewing-history?import=crunchyroll`)** — CSV import, history and source status, shared filters, CSV export, and provider deletion. |
 | **OpenAI** | Interactive Workspace & Guide | ChatGPT Data Export ZIP (`conversations.json`) | **Live Guide (`#guide/openai`) & Workspace in Progress (`#app/openai`)** — Step-by-step export guide live; user-owned archive ingest, indexing, and hybrid semantic search engine contract in active development. |
 | **Facebook** | Visual Export Guide | Meta Accounts Center Information Archive | **Live Guide (`#guide/facebook`)** — Product-specific visual export walkthrough, Accounts Center navigation, file format/media options, and first-party help links. |
 | **Instagram** | Visual Export Guide | Meta Accounts Center Information Archive | **Live Guide (`#guide/instagram`)** — Product-specific visual export walkthrough, Accounts Center download steps, data type selection, and first-party help links. |
@@ -89,21 +94,18 @@ data for the current user.
 
 ## Runtime configuration
 
-`make up` is the zero-argument local entrypoint. It loads the checkout's exact
-ignored `configs/.env` file, protects it with mode `0600`, starts the official
-`TAuth:latest` service and same-origin `ghttp:latest` gateway through Docker,
-starts the application, and reports success only after all three boundaries
-are ready. The browser front door is `http://localhost:8080`; `/auth` and
-`/me` route to TAuth while every other path routes to the application.
-Inherited `DOWNLOAD_YOUR_DATA_*` values do not override the file. Tracked
-example environments are not runtime inputs.
+`make up` reads this checkout's private `configs/.env`. It prepares the shared
+TAuth API, starts the application and its `ghttp:latest` gateway, and checks all
+three services. The gateway serves `http://localhost:8080` and forwards `/auth`,
+`/me`, and `/api/me` to TAuth. Other requests go to the application. Values in
+`configs/.env` take precedence over inherited `DOWNLOAD_YOUR_DATA_*` values.
 
-The local profile may contain the exact
-`DOWNLOAD_YOUR_DATA_TAUTH_JWT_SIGNING_KEY=GENERATE_ON_FIRST_MAKE_UP` bootstrap
-marker once. On first startup, the lifecycle replaces that marker atomically
-with a new private signing key before either process reads the profile. The
-Google web client ID is browser-safe and is shared by the app and TAuth; a
-Google OAuth client secret is not a runtime input for this GIS flow.
+Set `DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT` to the absolute path to the TAuth
+checkout that owns `tauth-local_tauth_data`. The existing TAuth runtime file
+is `.cache/tauth-local/runtime.env` in that checkout. The shared TAuth database
+holds the active `download-your-data-local` tenant. `make up` reuses a healthy
+API or starts the API from TAuth's `local/compose.yml` on port `8082` using the
+existing runtime and database.
 
 The local `configs/.env` must contain all required authentication and ownership
 values:
@@ -111,6 +113,7 @@ values:
 ```text
 DOWNLOAD_YOUR_DATA_ADDRESS
 DOWNLOAD_YOUR_DATA_LOCAL_APP_UPSTREAM
+DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT
 DOWNLOAD_YOUR_DATA_DATA_DIR
 DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN
 DOWNLOAD_YOUR_DATA_API_ORIGIN
@@ -122,11 +125,11 @@ DOWNLOAD_YOUR_DATA_TAUTH_REFRESH_COOKIE_NAME
 DOWNLOAD_YOUR_DATA_GOOGLE_CLIENT_ID
 ```
 
-The TAuth URL, tenant, signing key, cookie names, and Google client ID must
-match the selected TAuth environment exactly. Hosted origins require HTTPS;
-HTTP is accepted only for loopback development. The private data root is
-mandatory, must use an absolute path, and must satisfy the owner-only filesystem
-contract. Optional integration values may be present in the same file:
+The TAuth URL is the browser-facing gateway URL. Use the tenant ID, signing key,
+cookie names, and Google Web client ID configured for the active local tenant.
+Hosted origins require HTTPS. Loopback development accepts HTTP. Use an absolute
+path for the private data root. The same file supports these optional integration
+values.
 
 ```text
 DOWNLOAD_YOUR_DATA_TMDB_READ_TOKEN
@@ -134,19 +137,18 @@ DOWNLOAD_YOUR_DATA_INFERENCE_BASE_URL
 DOWNLOAD_YOUR_DATA_INFERENCE_BOUNDARY
 ```
 
-The local public, API, and TAuth origins must be identical. The application
-listen address and Docker-only application upstream must describe the same
-backend. Start and stop the complete stack with:
+The public, API, and TAuth URLs use the same local origin. The application
+listen address and Docker-only application upstream must reach the same server.
+Use these commands to start and stop the application.
 
 ```bash
 make up
 make down
 ```
 
-`make up` remains attached to its terminal. `make down` is idempotent, requires
-no environment file, stops only the application process owned by this checkout, and
-removes its checkout-scoped TAuth and gateway containers. The named TAuth data
-volume remains intact across normal stop/start cycles.
+`make up` stays attached to its terminal. `make down` stops this checkout's
+application and removes its gateway. The shared TAuth API and its database remain
+available to other applications.
 
 ## Source layout
 
