@@ -2,14 +2,40 @@
 
 export const MEDIA_COPY = {
   en: {
+    uploadCSV: 'Upload CSV',
+    uploadZIP: 'Upload ZIP',
+    viewDashboard: 'View dashboard',
+    dashboardDescription: 'Compare viewing activity and explore history across your imported services.',
+    mappingHeading: 'Review columns',
+    mappingInstructions: 'Match each field to a source column. Use each source column once per dataset. Complete the required fields, then confirm the import.',
+    mappingSample: 'Column counts come from {rows} sampled rows.',
+    mappingTitle: 'Title column',
+    mappingDate: 'Viewing-date column',
+    mappingBaseTitle: 'Series or base-title column',
+    mappingUnassigned: 'Not assigned',
+    mappingUnnamed: 'Unnamed column',
+    mappingColumn: 'Column',
+    mappingValues: 'Nonempty values',
+    mappingTimestamps: 'Timestamps',
+    mappingRequiredGroup: 'Choose at least one: {fields}.',
+    mappingRequired: 'Required',
+    mappingCancelFailed: 'The pending import could not be cancelled. Try again.',
+    mappingDisclosure: 'Suggest with Jev sends column names and aggregate counts to Jev through LLM Proxy. Review the suggestions before confirming the import.',
+    mappingSuggest: 'Suggest with Jev',
+    mappingConfirm: 'Confirm and import',
+    mappingSuggestionFailed: 'Suggestions could not be loaded. Choose the columns manually or try again.',
+    mappingImportFailed: 'The mapping could not be applied. Review the selected columns and try again.',
+    mappingReview: 'Review the pending import',
     collection: 'Series or collection',
     sourceStatus: 'Source status',
     sourceFormat: 'Source format',
     sourceLink: 'Source link',
     revisionConflict: 'This service changed in another tab. The current version has loaded. Repeat your action.',
-    invalidCrunchyrollFile: 'Choose a Crunchyroll viewing history CSV.',
-    crunchyrollUnavailable: 'Crunchyroll history is unavailable.',
+    unavailableSources: {crunchyroll: 'Crunchyroll history is unavailable.', youtube: 'YouTube history is unavailable.'},
     crunchyrollNote: 'Crunchyroll contains visible profile history entries. Calendar dates and source status are preserved. Recorded watch time is unknown.',
+    youtubeNote: 'YouTube supplies watch and search entries. Searches appear in History and CSV export. Recorded watch time is unknown.',
+    details: 'Details',
+    search: 'Search',
     heading: 'Viewing history',
     allServices: 'All services',
     provider: 'Service',
@@ -45,11 +71,11 @@ export const MEDIA_COPY = {
     yes: 'Yes',
     no: 'No',
     sourceNote:
-      'Totals count Netflix activity entries, Crunchyroll history entries, and Prime content playback with positive recorded seconds.',
+      'Totals count Netflix activity, Crunchyroll history, YouTube watches, and Prime content playback with positive recorded seconds.',
     watchNote:
       'Prime playback records with zero or unknown duration or marked as deleted are excluded. Supplementary Watch Events, searches, purchases, trailers, and promotions are also excluded.',
     timeNote:
-      'Prime timestamps use the selected timezone. Netflix and Crunchyroll retain their original calendar dates.',
+      'Prime Video and YouTube timestamps use the selected timezone. Netflix and Crunchyroll retain their original calendar dates.',
     profileNote:
       'Prime supplies adult and child profile types, without individual profile identifiers.',
     runtimeNote:
@@ -61,7 +87,6 @@ export const MEDIA_COPY = {
     deletePrimeTitle: 'Delete all Prime Video data?',
     deletePrimeBody:
       'This removes Prime source records, previews, and title results from your private workspace.',
-    primeGuide: 'Amazon export guide',
     next: 'Next page',
     previous: 'Previous page',
     interval: 'Playback interval',
@@ -82,16 +107,18 @@ export const MEDIA_COPY = {
       'Source coverage shows all selected datasets. Preview dates use UTC. Report dates use the display timezone.',
     weekdayActivity: 'Activity by weekday',
     chartEmpty: 'No data is available for this chart.',
-    addFiles: 'Add files',
-    uploadTitle: 'Upload your viewing history',
-    uploadHint: 'Netflix or Crunchyroll CSV, Prime Video ZIP',
-    close: 'Close',
+    importFormats: {netflix: 'Netflix viewing activity CSV', 'prime-video': 'Prime Video data archive (ZIP)', crunchyroll: 'Crunchyroll profile history CSV', youtube: 'Google Takeout ZIP with watch-history.json or search-history.json'},
     manageFiles: 'Manage files',
     analyzing: 'Analyzing your history…',
     analysisFailed:
       'Analysis could not finish. Retry or cancel the pending analysis.',
-    importFailed:
+    importFailed: 'The file could not be imported. Select a file to try again.',
+    pendingImportFailed:
       'The file could not be imported. Cancel the pending import, then select the file again.',
+    invalidNetflixHeader:
+      'The CSV needs separate columns for the viewing date and a title or series name. Other column names can be assigned during review.',
+    invalidNetflixRow: 'Check row {row} of the Netflix CSV, then select the corrected file.',
+    netflixImportSummary: 'Imported activities ({imported}). Excluded rows with no title ({excluded}).',
     history: 'History',
     filters: 'Report filters',
     moreFilters: 'More filters',
@@ -115,18 +142,43 @@ export const MEDIA_COPY = {
     deleteBody:
       'This removes the selected service’s imported history and title details.',
     aboutReport: 'About this report',
-    netflixGuide: 'Netflix export guide',
-    invalidFiles: 'Choose one file per service.'
+    invalidFiles: 'Choose a file in the required format for this service.'
   },
   es: {
+    uploadCSV: 'Subir CSV',
+    uploadZIP: 'Subir ZIP',
+    viewDashboard: 'Ver panel',
+    dashboardDescription: 'Compara la actividad y consulta el historial de los servicios importados.',
+    mappingHeading: 'Revisar columnas',
+    mappingInstructions: 'Asigna una columna de origen a cada campo. Usa cada columna una sola vez por conjunto de datos. Completa los campos obligatorios y confirma la importación.',
+    mappingSample: 'Los recuentos de columnas proceden de {rows} filas de muestra.',
+    mappingTitle: 'Columna de título',
+    mappingDate: 'Columna de fecha de visualización',
+    mappingBaseTitle: 'Columna de serie o título base',
+    mappingUnassigned: 'Sin asignar',
+    mappingUnnamed: 'Columna sin nombre',
+    mappingColumn: 'Columna',
+    mappingValues: 'Valores no vacíos',
+    mappingTimestamps: 'Marcas de tiempo',
+    mappingRequiredGroup: 'Elige al menos uno: {fields}.',
+    mappingRequired: 'Obligatorio',
+    mappingCancelFailed: 'No se pudo cancelar la importación pendiente. Vuelve a intentarlo.',
+    mappingDisclosure: 'Sugerir con Jev envía los nombres de las columnas y los recuentos agregados a Jev mediante LLM Proxy. Revisa las sugerencias antes de confirmar la importación.',
+    mappingSuggest: 'Sugerir con Jev',
+    mappingConfirm: 'Confirmar e importar',
+    mappingSuggestionFailed: 'No se pudieron cargar las sugerencias. Elige las columnas manualmente o vuelve a intentarlo.',
+    mappingImportFailed: 'No se pudo aplicar la asignación. Revisa las columnas seleccionadas y vuelve a intentarlo.',
+    mappingReview: 'Revisar la importación pendiente',
     collection: 'Serie o colección',
     sourceStatus: 'Estado de origen',
     sourceFormat: 'Formato de origen',
     sourceLink: 'Enlace de origen',
     revisionConflict: 'Los datos de este servicio cambiaron en otra pestaña. Se ha cargado la versión actual. Repite la acción.',
-    invalidCrunchyrollFile: 'Elige un CSV del historial de visualización de Crunchyroll.',
-    crunchyrollUnavailable: 'El historial de Crunchyroll no está disponible.',
+    unavailableSources: {crunchyroll: 'El historial de Crunchyroll no está disponible.', youtube: 'El historial de YouTube no está disponible.'},
     crunchyrollNote: 'Crunchyroll contiene las entradas visibles del historial del perfil. Se conservan las fechas de calendario y el estado de origen. El tiempo de reproducción es desconocido.',
+    youtubeNote: 'YouTube proporciona registros de reproducciones y búsquedas. Las búsquedas aparecen en el historial y en la exportación CSV. Se desconoce el tiempo de reproducción.',
+    details: 'Detalles',
+    search: 'Búsqueda',
     heading: 'Historial de visualización',
     allServices: 'Todos los servicios',
     provider: 'Servicio',
@@ -162,11 +214,11 @@ export const MEDIA_COPY = {
     yes: 'Sí',
     no: 'No',
     sourceNote:
-      'Los totales cuentan las entradas de actividad de Netflix, las entradas del historial de Crunchyroll y las reproducciones de contenido de Prime con una duración registrada positiva.',
+      'Los totales incluyen la actividad de Netflix, el historial de Crunchyroll, los visionados de YouTube y las reproducciones de Prime Video con una duración registrada positiva.',
     watchNote:
       'Se excluyen las reproducciones de Prime con duración cero o desconocida o marcadas como eliminadas. También se excluyen los eventos complementarios, las búsquedas, las compras, los tráilers y las promociones.',
     timeNote:
-      'Las marcas de tiempo de Prime usan la zona horaria seleccionada. Netflix y Crunchyroll conservan sus fechas de calendario originales.',
+      'Las marcas de tiempo de Prime Video y YouTube usan la zona horaria seleccionada. Netflix y Crunchyroll conservan sus fechas originales.',
     profileNote:
       'Prime indica perfiles de adultos o niños, sin identificadores de perfiles individuales.',
     runtimeNote:
@@ -178,7 +230,6 @@ export const MEDIA_COPY = {
     deletePrimeTitle: '¿Eliminar todos los datos de Prime Video?',
     deletePrimeBody:
       'Se eliminarán los registros, vistas previas y resultados de títulos de Prime de tu espacio privado.',
-    primeGuide: 'Guía de exportación de Amazon',
     next: 'Página siguiente',
     previous: 'Página anterior',
     interval: 'Intervalo de reproducción',
@@ -199,16 +250,18 @@ export const MEDIA_COPY = {
       'La cobertura muestra todos los conjuntos seleccionados. Las fechas de la vista previa usan UTC. Las fechas del informe usan la zona horaria elegida.',
     weekdayActivity: 'Actividad por día de la semana',
     chartEmpty: 'No hay datos disponibles para este gráfico.',
-    addFiles: 'Añadir archivos',
-    uploadTitle: 'Subir tu historial de visualización',
-    uploadHint: 'CSV de Netflix o Crunchyroll, ZIP de Prime Video',
-    close: 'Cerrar',
+    importFormats: {netflix: 'CSV de actividad de Netflix', 'prime-video': 'Archivo de datos de Prime Video (ZIP)', crunchyroll: 'CSV del historial de perfil de Crunchyroll', youtube: 'ZIP de Google Takeout con watch-history.json o search-history.json'},
     manageFiles: 'Gestionar archivos',
     analyzing: 'Analizando tu historial…',
     analysisFailed:
       'No se pudo completar el análisis. Reintenta o cancela el análisis pendiente.',
-    importFailed:
+    importFailed: 'No se pudo importar el archivo. Selecciona un archivo para volver a intentarlo.',
+    pendingImportFailed:
       'No se pudo importar el archivo. Cancela la importación pendiente y vuelve a seleccionar el archivo.',
+    invalidNetflixHeader:
+      'El CSV necesita columnas separadas para la fecha de visualización y un título o nombre de serie. Puedes asignar otros nombres de columna durante la revisión.',
+    invalidNetflixRow: 'Revisa la fila {row} del CSV de Netflix y selecciona el archivo corregido.',
+    netflixImportSummary: 'Actividades importadas ({imported}). Filas excluidas por falta de título ({excluded}).',
     history: 'Historial',
     filters: 'Filtros del informe',
     moreFilters: 'Más filtros',
@@ -232,19 +285,44 @@ export const MEDIA_COPY = {
     deleteBody:
       'Se eliminarán el historial importado y los detalles de los títulos del servicio seleccionado.',
     aboutReport: 'Acerca de este informe',
-    netflixGuide: 'Guía de exportación de Netflix',
     invalidFiles:
-      'Selecciona un archivo por servicio.'
+      'Selecciona un archivo en el formato requerido para este servicio.'
   },
   fr: {
+    uploadCSV: 'Importer le CSV',
+    uploadZIP: 'Importer le ZIP',
+    viewDashboard: 'Voir le tableau de bord',
+    dashboardDescription: 'Comparez votre activité et explorez l’historique des services importés.',
+    mappingHeading: 'Vérifier les colonnes',
+    mappingInstructions: 'Associez chaque champ à une colonne source. Utilisez chaque colonne une seule fois par jeu de données. Remplissez les champs obligatoires, puis confirmez l’importation.',
+    mappingSample: 'Les nombres de colonnes proviennent de {rows} lignes échantillonnées.',
+    mappingTitle: 'Colonne de titre',
+    mappingDate: 'Colonne de date de visionnage',
+    mappingBaseTitle: 'Colonne de série ou de titre de base',
+    mappingUnassigned: 'Non attribuée',
+    mappingUnnamed: 'Colonne sans nom',
+    mappingColumn: 'Colonne',
+    mappingValues: 'Valeurs renseignées',
+    mappingTimestamps: 'Horodatages',
+    mappingRequiredGroup: 'Choisissez au moins un champ : {fields}.',
+    mappingRequired: 'Obligatoire',
+    mappingCancelFailed: 'L’importation en attente n’a pas pu être annulée. Réessayez.',
+    mappingDisclosure: 'Suggérer avec Jev envoie les noms des colonnes et les totaux agrégés à Jev via LLM Proxy. Vérifiez les suggestions avant de confirmer l’importation.',
+    mappingSuggest: 'Suggérer avec Jev',
+    mappingConfirm: 'Confirmer et importer',
+    mappingSuggestionFailed: 'Les suggestions n’ont pas pu être chargées. Choisissez les colonnes manuellement ou réessayez.',
+    mappingImportFailed: 'L’attribution n’a pas pu être appliquée. Vérifiez les colonnes sélectionnées et réessayez.',
+    mappingReview: 'Vérifier l’importation en attente',
     collection: 'Série ou collection',
     sourceStatus: 'Statut d’origine',
     sourceFormat: 'Format d’origine',
     sourceLink: 'Lien d’origine',
     revisionConflict: 'Les données de ce service ont changé dans un autre onglet. La version actuelle est chargée. Répétez votre action.',
-    invalidCrunchyrollFile: 'Choisissez un CSV de l’historique de visionnage Crunchyroll.',
-    crunchyrollUnavailable: 'L’historique de Crunchyroll est indisponible.',
+    unavailableSources: {crunchyroll: 'L’historique de Crunchyroll est indisponible.', youtube: 'L’historique de YouTube est indisponible.'},
     crunchyrollNote: 'Crunchyroll contient les entrées visibles de l’historique du profil. Les dates du calendrier et le statut d’origine sont conservés. Le temps de lecture est inconnu.',
+    youtubeNote: 'YouTube fournit des entrées de visionnage et de recherche. Les recherches figurent dans l’historique et l’export CSV. La durée de visionnage est inconnue.',
+    details: 'Détails',
+    search: 'Recherche',
     heading: 'Historique de visionnage',
     allServices: 'Tous les services',
     provider: 'Service',
@@ -280,11 +358,11 @@ export const MEDIA_COPY = {
     yes: 'Oui',
     no: 'Non',
     sourceNote:
-      'Les totaux comptent les entrées d’activité Netflix, les entrées de l’historique Crunchyroll et les lectures de contenu Prime dont la durée enregistrée est positive.',
+      'Les totaux incluent l’activité Netflix, l’historique Crunchyroll, les visionnages YouTube et les lectures Prime Video dont la durée enregistrée est positive.',
     watchNote:
       'Les lectures Prime de durée nulle ou inconnue ou signalées comme supprimées sont exclues. Les événements complémentaires, les recherches, les achats, les bandes-annonces et les promotions sont aussi exclus.',
     timeNote:
-      'Les horodatages Prime utilisent le fuseau choisi. Netflix et Crunchyroll conservent leurs dates calendaires d’origine.',
+      'Les horodatages de Prime Video et YouTube utilisent le fuseau choisi. Netflix et Crunchyroll conservent leurs dates d’origine.',
     profileNote:
       'Prime indique des profils adultes ou enfants, sans identifiants de profils individuels.',
     runtimeNote:
@@ -296,7 +374,6 @@ export const MEDIA_COPY = {
     deletePrimeTitle: 'Supprimer toutes les données Prime Video ?',
     deletePrimeBody:
       'Les enregistrements, aperçus et résultats Prime seront supprimés de votre espace privé.',
-    primeGuide: 'Guide d’exportation Amazon',
     next: 'Page suivante',
     previous: 'Page précédente',
     interval: 'Intervalle de lecture',
@@ -317,16 +394,18 @@ export const MEDIA_COPY = {
       'La couverture montre tous les jeux de données sélectionnés. Les dates de l’aperçu utilisent UTC. Les dates du rapport utilisent le fuseau choisi.',
     weekdayActivity: 'Activité par jour de la semaine',
     chartEmpty: 'Aucune donnée n’est disponible pour ce graphique.',
-    addFiles: 'Ajouter des fichiers',
-    uploadTitle: 'Importer votre historique',
-    uploadHint: 'CSV Netflix ou Crunchyroll, ZIP Prime Video',
-    close: 'Fermer',
+    importFormats: {netflix: 'Activité de visionnage Netflix (CSV)', 'prime-video': 'Archive de données Prime Video (ZIP)', crunchyroll: 'Historique du profil Crunchyroll (CSV)', youtube: 'ZIP Google Takeout avec watch-history.json ou search-history.json'},
     manageFiles: 'Gérer les fichiers',
     analyzing: 'Analyse de votre historique…',
     analysisFailed:
       'L’analyse n’a pas pu se terminer. Réessayez ou annulez l’analyse en cours.',
-    importFailed:
+    importFailed: 'Le fichier n’a pas pu être importé. Sélectionnez un fichier pour réessayer.',
+    pendingImportFailed:
       'Le fichier n’a pas pu être importé. Annulez l’importation en cours, puis sélectionnez à nouveau le fichier.',
+    invalidNetflixHeader:
+      'Le CSV doit contenir des colonnes distinctes pour la date de visionnage et un titre ou nom de série. Les autres noms de colonnes peuvent être attribués lors de la vérification.',
+    invalidNetflixRow: 'Vérifiez la ligne {row} du CSV Netflix, puis sélectionnez le fichier corrigé.',
+    netflixImportSummary: 'Activités importées ({imported}). Lignes exclues faute de titre ({excluded}).',
     history: 'Historique',
     filters: 'Filtres du rapport',
     moreFilters: 'Plus de filtres',
@@ -350,19 +429,44 @@ export const MEDIA_COPY = {
     deleteBody:
       'Cette action supprime l’historique importé et les détails des titres du service sélectionné.',
     aboutReport: 'À propos de ce rapport',
-    netflixGuide: 'Guide d’exportation Netflix',
     invalidFiles:
-      'Sélectionnez un fichier par service.'
+      'Sélectionnez un fichier au format demandé pour ce service.'
   },
   ru: {
+    uploadCSV: 'Загрузить CSV',
+    uploadZIP: 'Загрузить ZIP',
+    viewDashboard: 'Открыть панель',
+    dashboardDescription: 'Сравнивайте просмотры и изучайте историю импортированных сервисов.',
+    mappingHeading: 'Проверка столбцов',
+    mappingInstructions: 'Сопоставьте каждое поле со столбцом источника. Используйте каждый столбец только один раз в каждом наборе данных. Заполните обязательные поля, затем подтвердите импорт.',
+    mappingSample: 'Счётчики столбцов определены по выборке из {rows} строк.',
+    mappingTitle: 'Столбец с названием',
+    mappingDate: 'Столбец с датой просмотра',
+    mappingBaseTitle: 'Столбец с названием сериала или основным названием',
+    mappingUnassigned: 'Не выбран',
+    mappingUnnamed: 'Столбец без названия',
+    mappingColumn: 'Столбец',
+    mappingValues: 'Непустые значения',
+    mappingTimestamps: 'Метки времени',
+    mappingRequiredGroup: 'Выберите хотя бы одно поле: {fields}.',
+    mappingRequired: 'Обязательное поле',
+    mappingCancelFailed: 'Не удалось отменить ожидающий импорт. Повторите попытку.',
+    mappingDisclosure: 'Команда «Предложить с Jev» отправляет названия столбцов и сводные счётчики в Jev через LLM Proxy. Проверьте предложения перед подтверждением импорта.',
+    mappingSuggest: 'Предложить с Jev',
+    mappingConfirm: 'Подтвердить и импортировать',
+    mappingSuggestionFailed: 'Не удалось загрузить предложения. Выберите столбцы вручную или повторите попытку.',
+    mappingImportFailed: 'Не удалось применить выбор. Проверьте выбранные столбцы и повторите попытку.',
+    mappingReview: 'Проверить ожидающий импорт',
     collection: 'Сериал или коллекция',
     sourceStatus: 'Статус в источнике',
     sourceFormat: 'Формат в источнике',
     sourceLink: 'Ссылка на источник',
     revisionConflict: 'Данные этого сервиса изменились в другой вкладке. Текущая версия загружена. Повторите действие.',
-    invalidCrunchyrollFile: 'Выберите CSV-файл с историей просмотров Crunchyroll.',
-    crunchyrollUnavailable: 'История Crunchyroll недоступна.',
+    unavailableSources: {crunchyroll: 'История Crunchyroll недоступна.', youtube: 'История YouTube недоступна.'},
     crunchyrollNote: 'Crunchyroll содержит записи видимой истории профиля. Календарные даты и исходные статусы сохраняются. Длительность просмотра неизвестна.',
+    youtubeNote: 'YouTube передаёт историю просмотров и поиска. Поисковые запросы видны в истории и в выгрузке CSV. Длительность просмотра неизвестна.',
+    details: 'Подробности',
+    search: 'Поиск',
     heading: 'История просмотров',
     allServices: 'Все сервисы',
     provider: 'Сервис',
@@ -398,11 +502,11 @@ export const MEDIA_COPY = {
     yes: 'Да',
     no: 'Нет',
     sourceNote:
-      'В итогах учитываются записи активности Netflix, записи истории Crunchyroll и воспроизведения контента Prime с положительной длительностью.',
+      'В итогах учитываются записи Netflix и Crunchyroll, просмотры YouTube и воспроизведения Prime Video с положительной длительностью.',
     watchNote:
       'Из итогов исключаются записи воспроизведения Prime с нулевой или неизвестной длительностью либо с отметкой об удалении. Дополнительные события просмотра, поисковые запросы, покупки, трейлеры и реклама тоже исключаются.',
     timeNote:
-      'Время Prime отображается в выбранном часовом поясе. Netflix и Crunchyroll сохраняют исходные календарные даты.',
+      'Время Prime Video и YouTube отображается в выбранном часовом поясе. Netflix и Crunchyroll сохраняют исходные даты.',
     profileNote:
       'Prime указывает взрослый или детский тип профиля без идентификатора конкретного профиля.',
     runtimeNote:
@@ -414,7 +518,6 @@ export const MEDIA_COPY = {
     deletePrimeTitle: 'Удалить все данные Prime Video?',
     deletePrimeBody:
       'Исходные записи Prime, результаты сопоставления и предварительные данные будут удалены из личного пространства.',
-    primeGuide: 'Инструкция по выгрузке Amazon',
     next: 'Следующая страница',
     previous: 'Предыдущая страница',
     interval: 'Интервал воспроизведения',
@@ -435,16 +538,18 @@ export const MEDIA_COPY = {
       'Покрытие источника отражает все выбранные наборы данных. Даты предварительного просмотра указаны по UTC. Даты отчёта учитывают выбранный часовой пояс.',
     weekdayActivity: 'Активность по дням недели',
     chartEmpty: 'Для этого графика нет данных.',
-    addFiles: 'Добавить файлы',
-    uploadTitle: 'Загрузите историю просмотров',
-    uploadHint: 'CSV Netflix или Crunchyroll, ZIP Prime Video',
-    close: 'Закрыть',
+    importFormats: {netflix: 'История просмотров Netflix (CSV)', 'prime-video': 'Архив данных Prime Video (ZIP)', crunchyroll: 'История профиля Crunchyroll (CSV)', youtube: 'ZIP-архив Google Takeout с файлом watch-history.json или search-history.json'},
     manageFiles: 'Управление файлами',
     analyzing: 'Анализ истории просмотров…',
     analysisFailed:
       'Не удалось завершить анализ. Повторите попытку или отмените текущий анализ.',
-    importFailed:
+    importFailed: 'Не удалось импортировать файл. Выберите файл ещё раз.',
+    pendingImportFailed:
       'Не удалось импортировать файл. Отмените текущий импорт и выберите файл ещё раз.',
+    invalidNetflixHeader:
+      'В CSV нужны отдельные столбцы с датой просмотра и названием произведения или сериала. Другие названия столбцов можно сопоставить при проверке.',
+    invalidNetflixRow: 'Проверьте строку {row} в CSV Netflix и выберите исправленный файл.',
+    netflixImportSummary: 'Импортировано записей ({imported}). Пропущено строк без названия ({excluded}).',
     history: 'История',
     filters: 'Фильтры отчёта',
     moreFilters: 'Другие фильтры',
@@ -468,8 +573,7 @@ export const MEDIA_COPY = {
     deleteBody:
       'Будут удалены история просмотров и сведения о названиях выбранного сервиса.',
     aboutReport: 'Об этом отчёте',
-    netflixGuide: 'Инструкция по экспорту Netflix',
     invalidFiles:
-      'Выберите по одному файлу для каждого сервиса.'
+      'Выберите файл в нужном для этого сервиса формате.'
   }
 };

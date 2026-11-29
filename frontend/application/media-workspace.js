@@ -9,40 +9,44 @@ import {
   createTMDBGeneration,
   deleteNetflixProvider,
   deletePrimeProvider,
-  deleteCrunchyrollProvider,
+  deleteHistoryProvider,
   exportMediaCSV,
   getMediaReport,
   getNetflixProvider,
+  getImportReviews,
+  getImportMappingSuggestions,
+  cancelImportReview,
   getPrimeProvider,
-  getCrunchyrollProvider,
-  uploadCrunchyrollHistory,
+  getHistoryProvider,
+  uploadHistorySnapshot,
   uploadPrimeArchive,
-  uploadViewingActivity
+  uploadViewingActivity,
+  setImportColumnMapping
 } from './api.js';
 import {element} from './dom.js';
 import {MEDIA_COPY} from './media-copy.js';
 import {dashboardCharts, observeDashboardCharts} from './media-charts.js';
-import {CRUNCHYROLL_PROVIDER} from './routing.js';
+import {catalogHash, mediaImportHash, VIEWING_HISTORY_ROUTE} from './routing.js';
 
 /** @type {import('./api.js').MediaReport|null} */
 let report = null;
 /** @typedef {import('./api.js').MediaReport} MediaReport */
 /** @typedef {import('./api.js').MediaTitle} MediaTitle */
 /** @typedef {import('./api.js').MediaActivity} MediaActivity */
+/** @typedef {import('./routing.js').MediaImportProvider} MediaImportProvider */
 /** @typedef {{records: MediaActivity[], next: string, failed: boolean, request: AbortController|null, render: () => void}} HistoryEntries */
 /** @type {Map<string, HistoryEntries>} */
 const expandedTitles = new Map();
 /** @type {import('./api.js').PrimeSnapshot|null} */
 let prime = null;
-/** @type {import('./api.js').CrunchyrollSnapshot|null} */
-let crunchyroll = null;
+/** @type {Record<import('./api.js').SnapshotProvider, import('./api.js').HistorySnapshot|null>} */
+const importedSources = {crunchyroll: null, youtube: null};
 let netflix = null;
 let filter = newFilter();
 let view = 'overview',
   busy = false,
   error = '',
   enabled = false,
-  uploadOpen = false,
   manageOpen = false,
   moreOpen = false,
   aboutOpen = false;
@@ -55,6 +59,16 @@ let uploadTransfer = null;
 let redraw = () => {},
   disposeCharts = () => {};
 let locale = 'en';
+/** @type {MediaImportProvider|undefined} */
+let importSource;
+let localImportID = '';
+/** @typedef {{kind:'idle'}|{kind:'suggesting',datasetID:string}|{kind:'confirming'}|{kind:'cancelling'}} MappingOperation */
+/** @typedef {{review:import('./api.js').ImportReview,datasets:Record<string,import('./api.js').ImportMapping>,operation:MappingOperation,error:{key:'mappingSuggestionFailed'|'mappingImportFailed'|'mappingCancelFailed',datasetID?:string}|null}} MappingDraft */
+/** @type {Map<string,MappingDraft>} */
+const mappingDrafts = new Map();
+/** @type {Map<string,AbortController>} */
+const mappingRequests = new Map();
+let mappingSuggestions = false;
 let titlesCursor = '';
 /** @type {string[]} */
 let titleCursors = [];
@@ -71,12 +85,17 @@ const LOCALE_TO_TITLE_LANGUAGE = {
 };
 const VIEWS = ['overview', 'history'];
 const MEDIA_FILE_INPUT = 'media-files';
-const CRUNCHYROLL_FILE_INPUT = 'crunchyroll-file';
 const PROVIDER_NAMES = Object.freeze({
   netflix: 'Netflix',
   'prime-video': 'Prime Video',
-  crunchyroll: 'Crunchyroll'
+  crunchyroll: 'Crunchyroll',
+  youtube: 'YouTube'
 });
+/** @type {readonly import('./api.js').SnapshotProvider[]} */
+const SNAPSHOT_PROVIDERS = ['crunchyroll', 'youtube'];
+const CSV_INPUT = '.csv,text/csv';
+const ZIP_INPUT = '.zip,application/zip';
+const DASHBOARD_HASH = `#app/${VIEWING_HISTORY_ROUTE}`;
 export const CRUNCHYROLL_HEADER = Object.freeze([
   'history_date', 'series_or_collection', 'title',
   'crunchyroll_status', 'format', 'crunchyroll_url'
@@ -108,35 +127,71 @@ function providerName(provider) {
 function includesProvider(provider) {
   return filter.provider === 'all' || filter.provider === provider;
 }
-function updateProviders([nextPrime, nextNetflix, nextCrunchyroll]) {
+function inScope(provider) {
+  return !importSource || importSource === provider;
+}
+function updateProviders([nextPrime, nextNetflix, nextCrunchyroll, nextYouTube, reviewList]) {
   const revisions = [
-    ['prime-video', prime?.active_generation?.id, nextPrime.active_generation?.id],
-    ['netflix', netflix?.active_generation?.id, nextNetflix.active_generation?.id],
-    [CRUNCHYROLL_PROVIDER, crunchyroll?.revision, nextCrunchyroll?.revision]
+    ['prime-video', prime?.active_generation?.id, nextPrime?.active_generation?.id],
+    ['netflix', netflix?.active_generation?.id, nextNetflix?.active_generation?.id],
+    ['crunchyroll', importedSources.crunchyroll?.revision, nextCrunchyroll?.revision],
+    ['youtube', importedSources.youtube?.revision, nextYouTube?.revision]
   ];
   if (revisions.some(([provider, previous, next]) =>
     includesProvider(provider) && previous !== next
   ))
     resetPagination();
-  [prime, netflix, crunchyroll] = [nextPrime, nextNetflix, nextCrunchyroll];
+  [prime, netflix] = [nextPrime, nextNetflix];
+  importedSources.crunchyroll = nextCrunchyroll;
+  importedSources.youtube = nextYouTube;
+  mappingSuggestions = reviewList.mapping_suggestions;
+  const currentKeys = new Set();
+  for (const review of reviewList.reviews) {
+    const key = reviewKey(review);
+    currentKeys.add(key);
+    const existing = mappingDrafts.get(key);
+    if (existing) existing.review = review;
+    else mappingDrafts.set(key, {
+      review,
+      datasets: Object.fromEntries(review.datasets.map(dataset => [dataset.id, {...dataset.defaults}])),
+      operation: {kind: 'idle'}, error: null
+    });
+  }
+  for (const key of mappingDrafts.keys()) {
+    if (currentKeys.has(key)) continue;
+    mappingRequests.get(key)?.abort();
+    mappingRequests.delete(key);
+    mappingDrafts.delete(key);
+  }
+}
+/** @param {import('./api.js').SnapshotProvider} provider */
+async function loadHistoryProvider(provider, signal) {
+  if (!inScope(provider)) return null;
+  try {
+    return await getHistoryProvider(provider, signal);
+  } catch (failure) {
+    if (signal.aborted || failure.name === 'AbortError') throw failure;
+    return null;
+  }
 }
 function loadProviders(signal) {
   return Promise.all([
-    getPrimeProvider(signal),
-    getNetflixProvider(signal),
-    getCrunchyrollProvider(signal).catch((failure) => {
-      if (signal.aborted || failure.name === 'AbortError') throw failure;
-      return null;
-    })
+    inScope('prime-video') ? getPrimeProvider(signal) : null,
+    inScope('netflix') ? getNetflixProvider(signal) : null,
+    loadHistoryProvider('crunchyroll', signal),
+    loadHistoryProvider('youtube', signal),
+    getImportReviews(importSource, signal)
   ]);
 }
 async function reloadAnalysisProviders(signal) {
-  const [nextPrime, nextNetflix] = await Promise.all([
-    getPrimeProvider(signal),
-    getNetflixProvider(signal)
+  const providers = await Promise.all([
+    inScope('prime-video') ? getPrimeProvider(signal) : null,
+    inScope('netflix') ? getNetflixProvider(signal) : null,
+    importedSources.crunchyroll,
+    importedSources.youtube,
+    getImportReviews(importSource, signal)
   ]);
-  if (!signal.aborted && enabled)
-    updateProviders([nextPrime, nextNetflix, crunchyroll]);
+  if (!signal.aborted && enabled) updateProviders(providers);
 }
 function revalidateVisibleWorkspace() {
   if (document.visibilityState === 'visible') void refresh().catch(showError);
@@ -147,6 +202,10 @@ export function clearMediaWorkspace() {
   window.removeEventListener('online', revalidateVisibleWorkspace);
   controller?.abort();
   controller = null;
+  for (const request of mappingRequests.values()) request.abort();
+  mappingRequests.clear();
+  mappingDrafts.clear();
+  mappingSuggestions = false;
   uploadTransfer = null;
   window.clearTimeout(pollTimer);
   window.clearTimeout(filterTimer);
@@ -156,8 +215,11 @@ export function clearMediaWorkspace() {
   objectURLs.clear();
   report = null;
   prime = null;
-  crunchyroll = null;
+  importedSources.crunchyroll = null;
+  importedSources.youtube = null;
   netflix = null;
+  importSource = undefined;
+  localImportID = '';
   busy = false;
   error = '';
   view = 'overview';
@@ -166,25 +228,25 @@ export function clearMediaWorkspace() {
   attempted.clear();
   suspended.clear();
   resumed.clear();
-  uploadOpen = false;
   manageOpen = false;
   moreOpen = false;
   aboutOpen = false;
 }
+/** @param {MediaImportProvider|undefined} importProvider */
 export async function hydrateMediaWorkspace(signal, currentLocale, importProvider) {
   enabled = true;
   locale = currentLocale;
+  importSource = importProvider;
   const providers = await loadProviders(signal);
   if (signal.aborted || !enabled) return;
   updateProviders(providers);
-  if (importProvider === CRUNCHYROLL_PROVIDER) uploadOpen = true;
   try {
     await advanceAnalysis(signal);
   } catch (failure) {
     if (failure.name === 'AbortError') throw failure;
     error = 'analysis_failed';
   }
-  await loadReport(signal);
+  if (!importSource) await loadReport(signal);
   if (signal.aborted || !enabled) return;
   document.addEventListener('visibilitychange', revalidateVisibleWorkspace);
   window.addEventListener('online', revalidateVisibleWorkspace);
@@ -192,10 +254,10 @@ export async function hydrateMediaWorkspace(signal, currentLocale, importProvide
 }
 function running() {
   return Boolean(
-    (prime?.building_generation &&
+    (prime?.building_generation && !reviewForProvider('prime-video') &&
       prime.building_generation.state !== 'failed') ||
       (netflix?.building_generation &&
-        netflix.building_generation.state !== 'failed')
+        !['failed', 'awaiting_mapping'].includes(netflix.building_generation.state))
   );
 }
 function schedulePoll() {
@@ -304,13 +366,13 @@ async function refresh() {
     error = 'analysis_failed';
   }
   if (request.signal.aborted || !enabled) return;
-  await loadReport(request.signal);
+  if (!importSource) await loadReport(request.signal);
   if (request.signal.aborted || !enabled) return;
   redraw();
   schedulePoll();
 }
 async function loadReport(signal) {
-  if (!crunchyroll && includesProvider(CRUNCHYROLL_PROVIDER)) {
+  if (SNAPSHOT_PROVIDERS.some(provider => !importedSources[provider] && includesProvider(provider))) {
     clearExpandedTitles();
     report = null;
     if (error === 'request_failed') error = '';
@@ -416,19 +478,21 @@ function metric(text, value, key, note = '') {
     note ? element('small', {text: note}) : null
   );
 }
-export function renderMediaWorkspace(common, currentLocale, onRender) {
+/** @param {MediaImportProvider|undefined} importProvider @param {HTMLElement|null} instructions */
+export function renderMediaWorkspace(common, currentLocale, onRender, importProvider, instructions) {
   locale = currentLocale;
   const copy = {...common, ...MEDIA_COPY[locale]};
   const activeProviders = [
     ['netflix', netflix],
     ['prime-video', prime],
-    [CRUNCHYROLL_PROVIDER, crunchyroll]
+    ...Object.entries(importedSources)
   ].filter(([, snapshot]) => snapshot?.active_generation);
   disposeCharts();
   redraw = () => {
     const active = document.activeElement;
     const restore = active?.closest('.media-workspace') &&
-      (active instanceof HTMLInputElement || active.hasAttribute('data-media-history-focus'));
+      (active instanceof HTMLInputElement || active.hasAttribute('data-media-history-focus') ||
+        active.hasAttribute('data-media-mapping-field') || active.hasAttribute('data-media-mapping-focus'));
     const selection = restore && active instanceof HTMLInputElement
       ? [active.selectionStart, active.selectionEnd]
       : null;
@@ -453,49 +517,58 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
           href: '#catalog',
           text: `← ${copy.back_catalog}`
         }),
-        element('h1', {text: copy.heading})
+        element('h1', {text: importProvider ? `${copy.import} · ${providerName(importProvider)}` : copy.heading})
       ),
-      element(
+      importProvider ? renderImportActions(copy, importProvider) : element(
         'div',
         {class: 'page-heading-actions'},
-        button(copy.addFiles, 'add-files', {
-          class: 'button button-primary',
-          disabled: false
-        }),
+        element('a', {class: 'button button-primary', href: catalogHash(VIEWING_HISTORY_ROUTE), text: copy.import}),
         button(copy.exportCombined, 'export', {
           disabled: busy || !report?.overview.source_record_count
         })
       )
     )
   );
-  if (error) {
+  const latestNetflixFailure = netflix?.latest_failed_generation;
+  const failedLocalImport = importProvider === 'netflix' && localImportID &&
+    latestNetflixFailure?.id === localImportID ? latestNetflixFailure : null;
+  const displayError = error || (failedLocalImport ? 'import_failed' : '');
+  if (displayError) {
+    const pendingImport = !uploadTransfer && [netflix?.building_generation, prime?.building_generation]
+      .some(generation => generation?.analysis_level === 'local' && generation.state !== 'failed');
     const notices = {
       analysis_failed: copy.analysisFailed,
       invalid_files: copy.invalidFiles,
-      invalid_crunchyroll_file: copy.invalidCrunchyrollFile,
       revision_conflict: copy.revisionConflict,
       request_failed: copy.error_notice,
-      import_failed: copy.importFailed
+      import_failed: pendingImport ? copy.pendingImportFailed : copy.importFailed
     };
-    const text = notices[error];
+    const failure = displayError === 'import_failed' ? failedLocalImport?.failure : null;
+    let text = notices[displayError];
+    if (failure?.code === 'invalid_header')
+      text = copy.invalidNetflixHeader;
+    else if (failure?.row > 0)
+      text = copy.invalidNetflixRow.replace('{row}', number(failure.row));
     root.append(element('p', {class: 'notice', role: 'alert', text}));
-    if (error === 'analysis_failed')
+    if (displayError === 'analysis_failed')
       root.append(button(copy.retry, 'retry-analysis'));
   }
-  if (!crunchyroll)
-    root.append(element('p', {
-      class: 'notice',
-      role: 'alert',
-      text: copy.crunchyrollUnavailable
-    }));
-  const failed =
+  for (const provider of SNAPSHOT_PROVIDERS) {
+    if (inScope(provider) && !importedSources[provider])
+      root.append(element('p', {
+        class: 'notice',
+        role: 'alert',
+        text: copy.unavailableSources[provider]
+      }));
+  }
+  const activeNetflix = netflix?.active_generation;
+  const failedAnalysis =
     prime?.building_generation?.state === 'failed' ||
     Boolean(
-      netflix?.latest_failed_generation &&
-        netflix.latest_failed_generation.source_generation_id ===
-          netflix?.active_generation?.id
+      activeNetflix && netflix.latest_failed_generation?.analysis_level === 'tmdb' &&
+        netflix.latest_failed_generation.source_generation_id === activeNetflix.id
     );
-  if (failed && !error)
+  if (failedAnalysis && !displayError)
     root.append(
       element('p', {
         class: 'notice',
@@ -504,8 +577,6 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
       }),
       button(copy.retry, 'retry-analysis')
     );
-  if (uploadOpen || !activeProviders.length)
-    root.append(renderUpload(copy, activeProviders.length > 0));
   if (busy || running()) {
     const progress = element(
       'section',
@@ -521,7 +592,7 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
       ['netflix', netflix],
       ['prime-video', prime]
     ])
-      if (snapshot?.building_generation && !uploadTransfer)
+      if (snapshot?.building_generation && !uploadTransfer && !reviewForProvider(provider))
         progress.append(
           button(
             `${copy.cancel} · ${providerName(provider)}`,
@@ -533,7 +604,21 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
       progress.append(button(copy.cancel, 'cancel-upload', {disabled: false}));
     root.append(progress);
   }
-  if (activeProviders.length) {
+  if (importProvider) {
+    if (activeProviders.length) {
+      const excluded = importProvider === 'netflix' ? activeNetflix?.excluded_untitled_rows : 0;
+      const status = excluded
+        ? copy.netflixImportSummary.replace('{imported}', number(activeNetflix.activity_count))
+          .replace('{excluded}', number(excluded))
+        : `${copy.imported} · ${providerName(importProvider)}`;
+      root.append(element('p', {class: 'media-import-status', role: 'status', text: status}));
+    }
+    for (const draft of mappingDrafts.values())
+      if (draft.review.provider === importProvider) root.append(renderImportMapping(draft, copy));
+    root.append(instructions);
+  } else if (!activeProviders.length) {
+    root.append(element('p', {class: 'empty-copy', text: copy.empty}));
+  } else {
     root.append(
       element(
         'div',
@@ -551,7 +636,11 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
     if (manageOpen) root.append(renderManagement(copy, activeProviders));
     root.append(renderFilters(copy));
   }
-  if (report && activeProviders.length) {
+  if (!importProvider) for (const draft of mappingDrafts.values()) root.append(element(
+    'p', {class: 'media-mapping-review'},
+    element('a', {href: mediaImportHash(draft.review.provider), text: `${copy.mappingReview} · ${providerName(draft.review.provider)}`})
+  ));
+  if (!importProvider && report && activeProviders.length) {
     const tabs = element('nav', {
       class: 'workspace-tabs',
       role: 'tablist',
@@ -626,6 +715,13 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
       void refresh().catch(showError);
       return;
     }
+    const mappingAction = target.closest('[data-media-mapping-action]');
+    if (mappingAction) {
+      void performMapping(mappingAction.getAttribute('data-media-mapping-action'),
+        mappingAction.closest('[data-media-review]').getAttribute('data-media-review'),
+        mappingAction.getAttribute('data-media-dataset') || '').catch(showError);
+      return;
+    }
     const action = target.closest('[data-media-action]');
     if (action)
       void perform(action.getAttribute('data-media-action'), copy).catch(
@@ -644,10 +740,15 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
   });
   root.addEventListener('change', (event) => {
     const target = /** @type {HTMLInputElement} */ (event.target);
-    if ([MEDIA_FILE_INPUT, CRUNCHYROLL_FILE_INPUT].includes(target.id) && target.files?.length) {
-      const files = Array.from(target.files);
-      const expectedProvider = target.id === CRUNCHYROLL_FILE_INPUT ? CRUNCHYROLL_PROVIDER : '';
-      void uploadFiles(files, expectedProvider).catch(showError);
+    const mappingField = target.getAttribute('data-media-mapping-field');
+    const draft = mappingDrafts.get(target.closest('[data-media-review]')?.getAttribute('data-media-review'));
+    if (mappingField && draft) {
+      draft.datasets[target.getAttribute('data-media-dataset')][mappingField] = target.value === '' ? null : Number(target.value);
+      draft.error = null;
+      redraw();
+      document.getElementById(target.id)?.focus({preventScroll: true});
+    } else if (importProvider && target.id === MEDIA_FILE_INPUT && target.files?.length) {
+      void uploadFile(target.files[0], importProvider).catch(showError);
     } else if (target.matches('select[data-media-filter]')) {
       filter = {...filter, [target.name]: target.value};
       resetPagination();
@@ -666,54 +767,169 @@ export function renderMediaWorkspace(common, currentLocale, onRender) {
   });
   return root;
 }
-function renderUpload(copy, canClose) {
+
+/** @param {import('./api.js').ImportReview} review */
+function reviewKey(review) { return `${review.provider}:${review.id}`; }
+/** @param {string} provider */
+function reviewForProvider(provider) {
+  return [...mappingDrafts.values()].find(draft => draft.review.provider === provider);
+}
+/** @param {MappingDraft} draft */
+function validMapping(draft) {
+  return draft.review.datasets.every(dataset => {
+    const values = draft.datasets[dataset.id];
+    const selected = Object.values(values).filter(value => value !== null);
+    return dataset.fields.every(field => !field.required || values[field.id] !== null) &&
+      dataset.required_groups.every(group => group.some(fieldID => values[fieldID] !== null)) &&
+      new Set(selected).size === selected.length;
+  });
+}
+/** @param {MappingDraft} draft */
+function renderImportMapping(draft, copy) {
+  const key = reviewKey(draft.review);
+  const prefix = `media-mapping-${draft.review.id}`;
+  const working = draft.operation.kind !== 'idle';
+  const panel = element('section', {
+    class: 'panel media-column-mapping', 'data-media-review': key,
+    'data-media-review-provider': draft.review.provider,
+    'aria-labelledby': `${prefix}-heading`
+  },
+    element('h2', {id: `${prefix}-heading`, text: `${copy.mappingHeading} · ${providerName(draft.review.provider)}`}),
+    element('p', {id: `${prefix}-instructions`, text: copy.mappingInstructions})
+  );
+  if (mappingSuggestions) panel.append(element('p', {class: 'panel-copy', text: copy.mappingDisclosure}));
+  for (const dataset of draft.review.datasets) {
+    const datasetPrefix = `${prefix}-${dataset.id}`;
+    const group = element('fieldset', {'data-media-mapping-dataset': dataset.id},
+      element('legend', {text: dataset.label}),
+      element('p', {class: 'panel-copy', text: copy.mappingSample.replace('{rows}', number(dataset.profile.sampled_rows))})
+    );
+    const fields = element('div', {class: 'media-mapping-fields'});
+    for (const spec of dataset.fields) {
+      const id = `${datasetPrefix}-${spec.id}`;
+      const hintID = `${id}-hint`;
+      const select = element('select', {
+        id, 'data-media-mapping-field': spec.id, 'data-media-dataset': dataset.id,
+        disabled: working, 'aria-describedby': `${prefix}-instructions ${hintID}`,
+        'aria-required': String(spec.required)
+      });
+      select.append(element('option', {value: '', selected: draft.datasets[dataset.id][spec.id] === null, text: copy.mappingUnassigned}));
+      for (const column of dataset.profile.columns) select.append(element('option', {
+        value: String(column.id), selected: draft.datasets[dataset.id][spec.id] === column.id,
+        text: `${number(column.id + 1)} · ${column.name || copy.mappingUnnamed}`
+      }));
+      const label = draft.review.provider === 'netflix'
+        ? ({title: copy.mappingTitle, date: copy.mappingDate, base_title: copy.mappingBaseTitle})[spec.id] || spec.label
+        : spec.label;
+      const control = field(spec.required ? `${label} · ${copy.mappingRequired}` : label, id, select);
+      control.append(element('small', {id: hintID, text: spec.meaning}));
+      fields.append(control);
+    }
+    group.append(fields);
+    for (const required of dataset.required_groups) group.append(element('p', {class: 'panel-copy',
+      text: copy.mappingRequiredGroup.replace('{fields}', required.map(id => dataset.fields.find(spec => spec.id === id).label).join(' / '))
+    }));
+    group.append(table(
+      [copy.mappingColumn, copy.mappingValues, 'M/D/YY', 'YYYY-MM-DD', copy.mappingTimestamps],
+      dataset.profile.columns.map(column => [
+        `${number(column.id + 1)} · ${column.name || copy.mappingUnnamed}`,
+        number(column.non_empty), number(column.mdy_dates), number(column.iso_dates), number(column.timestamps)
+      ]), 'media-mapping-profile'
+    ));
+    if (draft.error?.datasetID === dataset.id) group.append(element('p', {role: 'alert', text: copy[draft.error.key]}));
+    if (mappingSuggestions) group.append(mappingButton(
+      draft.operation.kind === 'suggesting' && draft.operation.datasetID === dataset.id ? copy.loading : copy.mappingSuggest,
+      'suggest', {id: `${datasetPrefix}-suggest`, 'data-media-dataset': dataset.id, disabled: working}
+    ));
+    panel.append(group);
+  }
+  if (draft.error && !draft.error.datasetID) panel.append(element('p', {role: 'alert', text: copy[draft.error.key]}));
+  panel.append(element('div', {class: 'page-heading-actions'},
+    mappingButton(draft.operation.kind === 'confirming' ? copy.loading : copy.mappingConfirm, 'confirm', {
+      id: `${prefix}-confirm`, class: 'button button-primary', disabled: working || !validMapping(draft)
+    }),
+    mappingButton(copy.cancel, 'cancel', {id: `${prefix}-cancel`, disabled: draft.operation.kind === 'cancelling'})
+  ));
+  return panel;
+}
+function mappingButton(text, action, attributes) {
+  return element('button', {type: 'button', class: 'button', text,
+    'data-media-mapping-action': action, 'data-media-mapping-focus': '', ...attributes});
+}
+/** @param {string} action @param {string} key @param {string} datasetID */
+async function performMapping(action, key, datasetID) {
+  const draft = mappingDrafts.get(key);
+  if (!draft || (action !== 'cancel' && draft.operation.kind !== 'idle') || (action === 'confirm' && !validMapping(draft))) return;
+  const focusID = document.activeElement?.id || '';
+  mappingRequests.get(key)?.abort();
+  const request = new AbortController();
+  mappingRequests.set(key, request);
+  draft.operation = action === 'suggest' ? {kind: 'suggesting', datasetID}
+    : action === 'confirm' ? {kind: 'confirming'} : {kind: 'cancelling'};
+  draft.error = null;
+  redraw();
+  try {
+    if (action === 'suggest') {
+      const dataset = draft.review.datasets.find(value => value.id === datasetID);
+      const values = await getImportMappingSuggestions(draft.review, dataset, request.signal);
+      if (!request.signal.aborted) draft.datasets[datasetID] = values;
+    } else {
+      if (action === 'confirm') await setImportColumnMapping(draft.review, draft.datasets, request.signal);
+      else await cancelImportReview(draft.review, request.signal);
+      if (!request.signal.aborted) {
+        if (draft.review.provider === 'netflix') localImportID = action === 'confirm' ? draft.review.id : '';
+        error = '';
+        await refresh();
+        if (enabled && importSource === draft.review.provider && !mappingDrafts.has(key) && document.activeElement === document.body) {
+          const next = document.querySelector(`[data-media-import="${draft.review.provider}"]`) || document.querySelector('.media-import-actions a');
+          if (next instanceof HTMLElement) next.focus({preventScroll: true});
+        }
+      }
+    }
+  } catch (failure) {
+    if (!request.signal.aborted) draft.error = action === 'suggest'
+      ? {key: 'mappingSuggestionFailed', datasetID} : {key: action === 'cancel' ? 'mappingCancelFailed' : 'mappingImportFailed'};
+  } finally {
+    if (!request.signal.aborted && mappingDrafts.get(key) === draft) {
+      draft.operation = {kind: 'idle'};
+      mappingRequests.delete(key);
+      redraw();
+      if (document.activeElement === document.body) document.getElementById(focusID)?.focus({preventScroll: true});
+    }
+  }
+}
+
+/** @param {MediaImportProvider} provider */
+function renderImportActions(copy, provider) {
+  const pending = provider === 'netflix' ? netflix?.building_generation
+    : provider === 'prime-video' ? prime?.building_generation : null;
+  const actions = element('div', {class: 'page-heading-actions'});
+  if (!busy && !pending && !reviewForProvider(provider)) actions.append(renderUpload(copy, provider));
+  actions.append(element('a', {
+    class: 'button', href: DASHBOARD_HASH, text: copy.viewDashboard,
+    'aria-describedby': 'media-dashboard-description'
+  }));
+  return element('div', {class: 'media-import-actions'}, actions,
+    element('small', {id: 'media-dashboard-description', text: copy.dashboardDescription})
+  );
+}
+
+/** @param {MediaImportProvider} provider */
+function renderUpload(copy, provider) {
+  const archive = provider === 'prime-video' || provider === 'youtube';
   const files = element('input', {
     id: MEDIA_FILE_INPUT,
     type: 'file',
-    accept: '.csv,.zip,text/csv,application/zip',
-    multiple: true,
-    disabled: busy
+    accept: archive ? ZIP_INPUT : CSV_INPUT,
+    'aria-label': copy.importFormats[provider],
+    hidden: true
   });
-  const crunchyrollFile = element('input', {
-    id: CRUNCHYROLL_FILE_INPUT,
-    type: 'file',
-    accept: '.csv,text/csv',
-    hidden: true,
-    disabled: busy
+  const upload = element('button', {
+    type: 'button', class: 'button button-primary', 'data-media-import': provider,
+    text: archive ? copy.uploadZIP : copy.uploadCSV
   });
-  const crunchyrollImport = element('button', {
-    type: 'button',
-    class: 'button',
-    disabled: busy,
-    'data-media-import': CRUNCHYROLL_PROVIDER,
-    text: `${providerName(CRUNCHYROLL_PROVIDER)} CSV`
-  });
-  crunchyrollImport.addEventListener('click', () => crunchyrollFile.click());
-  return element(
-    'section',
-    {class: 'panel media-upload', 'aria-label': copy.uploadTitle},
-    element(
-      'div',
-      {class: 'media-upload-heading'},
-      element('h2', {text: copy.uploadTitle}),
-      element(
-        'div',
-        {class: 'page-heading-actions'},
-        crunchyrollImport,
-        canClose
-          ? button(copy.close, 'close-upload', {class: 'button button-quiet'})
-          : null
-      )
-    ),
-    field(copy.uploadHint, MEDIA_FILE_INPUT, files),
-    crunchyrollFile,
-    element(
-      'div',
-      {class: 'media-guides'},
-      element('a', {href: '#guide/netflix', text: copy.netflixGuide}),
-      element('a', {href: '#guide/amazon', text: copy.primeGuide})
-    )
-  );
+  upload.addEventListener('click', () => files.click());
+  return element('span', {class: 'media-upload-control'}, upload, files);
 }
 function renderFilters(copy) {
   const root = element('section', {
@@ -726,9 +942,7 @@ function renderFilters(copy) {
   });
   for (const [id, name] of [
     ['all', copy.allServices],
-    ['netflix', 'Netflix'],
-    ['prime-video', 'Prime Video'],
-    ['crunchyroll', 'Crunchyroll']
+    ...Object.entries(PROVIDER_NAMES)
   ])
     services.append(
       element('button', {
@@ -942,12 +1156,14 @@ function renderHistoryEntries(records, copy) {
               ...(record.provider === 'crunchyroll' ? [
                 [copy.collection, record.source.collection],
                 [copy.sourceStatus, record.source.status],
-                [copy.sourceFormat, record.source.format],
+                [copy.sourceFormat, record.source.format]
+              ] : []),
+              ...((record.provider === 'crunchyroll' || record.provider === 'youtube') && record.source.url ? [
                 [copy.sourceLink, element('a', {
                   href: record.source.url,
                   target: '_blank',
                   rel: 'noreferrer',
-                  text: 'Crunchyroll'
+                  text: providerName(record.provider)
                 })]
               ] : []),
               [copy.devices, record.device || copy.unknown],
@@ -978,7 +1194,7 @@ function renderManagement(copy, activeProviders) {
             text: snapshot.active_generation.profile_label || ''
           })
         ),
-        button(copy.replaceFile, 'add-files'),
+        element('a', {class: 'button', href: mediaImportHash(provider), text: copy.replaceFile}),
         button(copy.deleteData, `delete-${provider}`, {
           class: 'button button-danger'
         })
@@ -996,6 +1212,9 @@ function renderAbout(copy) {
     element('p', {text: copy.timeNote}),
     report.sources.some((source) => source.provider === 'crunchyroll')
       ? element('p', {text: copy.crunchyrollNote})
+      : null,
+    report.sources.some((source) => source.provider === 'youtube')
+      ? element('p', {text: copy.youtubeNote})
       : null,
     table(
       [copy.provider, copy.source_rows, copy.start_date, copy.end_date],
@@ -1055,11 +1274,12 @@ async function confirmDeletion(copy, provider) {
     cancel.focus();
   });
 }
-async function uploadFiles(files, expectedProvider) {
+/** @param {File} file @param {MediaImportProvider} provider */
+async function uploadFile(file, provider) {
   if (busy || !enabled) return;
   busy = true;
   error = '';
-  uploadOpen = false;
+  if (provider === 'netflix') localImportID = '';
   controller?.abort();
   const request = new AbortController();
   const transfer = new AbortController();
@@ -1071,58 +1291,41 @@ async function uploadFiles(files, expectedProvider) {
   let refreshNeeded = false;
   redraw();
   try {
-    const providers = await Promise.all(files.map(importProvider));
+    const formatError = await importFormatError(file, provider);
     if (transfer.signal.aborted) return;
-    const valid = expectedProvider
-      ? providers.length === 1 && providers[0] === expectedProvider
-      : !providers.includes('invalid') && new Set(providers).size === providers.length;
-    if (!valid) {
-      error = expectedProvider ? 'invalid_crunchyroll_file' : 'invalid_files';
-      uploadOpen = true;
+    if (formatError) {
+      error = formatError;
       return;
     }
     refreshNeeded = true;
-    for (let index = 0; index < files.length; index++) {
+    suspended.delete(provider);
+    if (provider === 'netflix') {
+      const generation = await createLocalGeneration(request.signal);
+      cancelPending = () => cancelGeneration(generation.id, request.signal);
       if (transfer.signal.aborted) return;
-      const provider = providers[index];
-      suspended.delete(provider);
-      if (provider === 'netflix') {
-        const generation = await createLocalGeneration(request.signal);
-        cancelPending = () => cancelGeneration(generation.id, request.signal);
-        if (transfer.signal.aborted) return;
-        netflix = {...netflix, building_generation: generation};
-        redraw();
-        await uploadViewingActivity(
-          generation.id,
-          files[index],
-          transfer.signal
-        );
-      } else if (provider === 'prime-video') {
-        const generation = await createPrimeGeneration(request.signal);
-        cancelPending = () => cancelPrimeGeneration(generation.id, request.signal);
-        if (transfer.signal.aborted) return;
-        prime = {...prime, building_generation: generation};
-        redraw();
-        await uploadPrimeArchive(generation.id, files[index], transfer.signal);
-      } else {
-        const current =
-          crunchyroll || await getCrunchyrollProvider(transfer.signal);
-        if (transfer.signal.aborted) return;
-        const imported = await uploadCrunchyrollHistory(
-          files[index],
-          current.revision,
-          transfer.signal
-        );
-        if (transfer.signal.aborted) return;
-        if (crunchyroll?.revision !== imported.revision) resetPagination();
-        crunchyroll = imported;
-      }
+      localImportID = generation.id;
+      netflix = {...netflix, building_generation: generation};
+      redraw();
+      await uploadViewingActivity(generation.id, file, transfer.signal);
+    } else if (provider === 'prime-video') {
+      const generation = await createPrimeGeneration(request.signal);
+      cancelPending = () => cancelPrimeGeneration(generation.id, request.signal);
       if (transfer.signal.aborted) return;
-      cancelPending = null;
+      prime = {...prime, building_generation: generation};
+      redraw();
+      await uploadPrimeArchive(generation.id, file, transfer.signal);
+    } else {
+      const current = importedSources[provider] || await getHistoryProvider(provider, transfer.signal);
+      if (transfer.signal.aborted) return;
+      const imported = await uploadHistorySnapshot(provider, file, current.revision, transfer.signal);
+      if (transfer.signal.aborted) return;
+      if (!('review' in imported)) importedSources[provider] = imported;
     }
+    if (transfer.signal.aborted) return;
+    cancelPending = null;
   } catch (failure) {
     if (transfer.signal.aborted || failure.name === 'AbortError') return;
-    error = failure.status === 412 ? 'revision_conflict' : 'import_failed';
+    error = failure.status === 412 ? 'revision_conflict' : failure.status === 422 ? 'invalid_files' : 'import_failed';
   } finally {
     request.signal.removeEventListener('abort', stopTransfer);
     // Keep the create request alive after Cancel so cleanup targets its exact generation.
@@ -1141,39 +1344,21 @@ async function uploadFiles(files, expectedProvider) {
     }
   }
 }
-/** @param {File} file @returns {Promise<string>} */
-async function importProvider(file) {
-  if (file.name.toLowerCase().endsWith('.zip')) return 'prime-video';
-  if (!file.name.toLowerCase().endsWith('.csv')) return 'invalid';
-  const text = await file.slice(0, 4096).text();
-  const header = text.replace(/^\uFEFF/, '').split(/[\r\n]/)
-    .find((line) => line.trim() !== '') || '';
-  const fields = header.split(',').map((field) =>
-    /^"[^"]*"$/.test(field) ? field.slice(1, -1) : field
-  );
-  if (fields.length === CRUNCHYROLL_HEADER.length &&
-    fields.every((field, index) => field === CRUNCHYROLL_HEADER[index])
-  ) return 'crunchyroll';
-  if (fields.some((field) => /crunchyroll|history_date|series_or_collection/.test(field))) return 'invalid';
-  return fields.includes('Title') && fields.includes('Date') ? 'netflix' : 'invalid';
+/** @param {File} file @param {MediaImportProvider} provider */
+async function importFormatError(file, provider) {
+  const name = file.name.toLowerCase();
+  if (provider === 'prime-video' || provider === 'youtube')
+    return name.endsWith('.zip') ? '' : 'invalid_files';
+  if (!name.endsWith('.csv')) return 'invalid_files';
+  return '';
 }
+
 async function perform(action, copy) {
   if (action === 'cancel-upload') {
     if (uploadTransfer) {
       uploadTransfer.abort();
       redraw();
     }
-    return;
-  }
-  if (action === 'add-files') {
-    uploadOpen = true;
-    redraw();
-    document.getElementById(MEDIA_FILE_INPUT)?.focus();
-    return;
-  }
-  if (action === 'close-upload') {
-    uploadOpen = false;
-    redraw();
     return;
   }
   if (action === 'manage-files') {
@@ -1202,12 +1387,8 @@ async function perform(action, copy) {
     return;
   }
   if (busy && (uploadTransfer || !action.startsWith('cancel-'))) return;
-  const provider = action.endsWith('crunchyroll')
-    ? 'crunchyroll'
-    : action.endsWith('netflix')
-      ? 'netflix'
-      : 'prime-video';
-  const deletionRevision = crunchyroll?.revision;
+  const provider = action.replace(/^(delete|cancel)-/, '');
+  const deletionRevision = importedSources[provider]?.revision;
   if (action.startsWith('delete-')) {
     if (!(await confirmDeletion(copy, provider)) || !enabled || busy) return;
   }
@@ -1228,7 +1409,8 @@ async function perform(action, copy) {
       suspended.add(provider);
       if (provider === 'netflix') await deleteNetflixProvider(request.signal);
       else if (provider === 'prime-video') await deletePrimeProvider(request.signal);
-      else await deleteCrunchyrollProvider(deletionRevision, request.signal);
+      else if (provider === 'crunchyroll' || provider === 'youtube')
+        await deleteHistoryProvider(provider, deletionRevision, request.signal);
     } else if (action === 'retry-analysis') {
       suspended.clear();
       attempted.clear();
