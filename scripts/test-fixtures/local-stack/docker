@@ -7,15 +7,76 @@ if [[ "$*" == "compose version" || "$1" == "info" ]]; then
   exit 0
 fi
 
+if [[ "$*" == "volume inspect tauth-local_tauth_data" ]]; then
+  [[ "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_STORE_MISSING:-}" != "1" ]]
+  exit "$?"
+fi
+
+if [[ "$1" == "ps" ]]; then
+  for required_filter in \
+    "label=com.docker.compose.project=tauth-local" \
+    "label=com.docker.compose.service=tauth" \
+    "label=com.docker.compose.oneoff=False"; do
+    [[ " $* " == *" --filter ${required_filter} "* ]] || {
+      echo "missing TAuth identity filter: ${required_filter}" >&2
+      exit 1
+    }
+  done
+  [[ " $* " == *" --all "* ]] || exit 1
+  [[ " $* " == *" --quiet "* ]] || exit 1
+  if [[ "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_CONTAINER_MISSING:-}" != "1" ]]; then
+    printf '%s\n' "synthetic-shared-tauth"
+  fi
+  exit 0
+fi
+
+if [[ "$1" == "container" && "$2" == "inspect" ]]; then
+  [[ " $* " == *" synthetic-shared-tauth "* ]] || exit 1
+  if [[ -f "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_HEALTHY_FILE}" ]]; then
+    printf '%s\n' "running healthy"
+  else
+    printf '%s\n' "exited unhealthy"
+  fi
+  if [[ "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_WRONG_MOUNT:-}" == "1" ]]; then
+    printf '%s\n' "volume foreign_tauth_data"
+  else
+    printf '%s\n' "volume tauth-local_tauth_data"
+  fi
+  printf '%s\n' \
+    "bind ${DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_ROOT}/local/service.yaml" \
+    "127.0.0.1:8082" \
+    "tauth-local_default"
+  exit 0
+fi
+
 if [[ " $* " == *" config --quiet "* ]]; then
   exit 0
 fi
 
 if [[ " $* " == *" up "* && " $* " == *" tauth "* ]]; then
+  for required_argument in \
+    "--project-name tauth-local" \
+    "--file ${DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_ROOT}/local/compose.yml" \
+    "--env-file /dev/null" \
+    "up --detach --no-deps --no-recreate --wait --wait-timeout 90 tauth"; do
+    [[ " $* " == *" ${required_argument} "* ]] || {
+      echo "missing managed TAuth startup argument: ${required_argument}" >&2
+      exit 1
+    }
+  done
+  [[ "${TAUTH_LOCAL_RUNTIME:-}" == "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_ROOT}/.cache/tauth-local" ]]
+  [[ "${TAUTH_LOCAL_API_PORT:-}" == "8082" ]]
+  [[ "${TAUTH_LOCAL_API_ORIGIN:-}" == "http://localhost:8082" ]]
+  printf '%s\n' "$*" >>"${DOWNLOAD_YOUR_DATA_TEST_TAUTH_START_LOG}"
+  touch "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_HEALTHY_FILE}"
   exit 0
 fi
 
 if [[ " $* " == *" up "* && " $* " == *" gateway "* ]]; then
+  if [[ -n "${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_START_EXIT:-}" ]]; then
+    echo "fixture gateway startup failure" >&2
+    exit "${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_START_EXIT}"
+  fi
   if [[ -f "${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_PID_FILE}" ]]; then
     exit 0
   fi
@@ -23,12 +84,18 @@ if [[ " $* " == *" up "* && " $* " == *" gateway "* ]]; then
     "${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_SCRIPT}" \
     "${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_ADDRESS}" \
     "${DOWNLOAD_YOUR_DATA_TEST_APP_ORIGIN}" \
+    "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_ORIGIN}" \
+    "${DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_TENANT}" \
     >"${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_LOG}" 2>&1 &
   printf '%s\n' "$!" >"${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_PID_FILE}"
   exit 0
 fi
 
 if [[ " $* " == *" down "* ]]; then
+  [[ " $* " != *" --project-name tauth-local "* ]] || {
+    echo "application down attempted to stop the shared TAuth provider" >&2
+    exit 1
+  }
   if [[ -f "${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_PID_FILE}" ]]; then
     gateway_pid="$(sed -n '1p' "${DOWNLOAD_YOUR_DATA_TEST_GATEWAY_PID_FILE}")"
     if [[ "${gateway_pid}" =~ ^[1-9][0-9]*$ ]]; then

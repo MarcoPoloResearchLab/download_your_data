@@ -185,6 +185,19 @@
         "height": 64
       },
       "review_status": "approved"
+    },
+    {
+      "provider": "crunchyroll",
+      "source_kind": "first_party_help_icon",
+      "official_site": "https://help.crunchyroll.com/hc/en-us",
+      "source_url": "https://help.crunchyroll.com/sfsites/c/resource/crFavicon",
+      "output_path": "images/providers/crunchyroll.png",
+      "sha256": "bcaa3d886b55fd668dac25de663e3a36d75c71daa4d51691734676f2b23c9292",
+      "pixel_dimensions": {
+        "width": 64,
+        "height": 64
+      },
+      "review_status": "approved"
     }
   ]
 }

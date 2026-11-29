@@ -350,6 +350,44 @@ mpr-footer,
   margin: 0 auto;
 }
 
+.catalog-search input {
+  width: 100%;
+}
+
+.catalog-categories {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 12px 0 24px;
+  gap: 8px;
+}
+
+.catalog-categories a {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.catalog-categories a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.catalog-results {
+  display: grid;
+  gap: 24px;
+}
+
+.catalog-section h2 {
+  margin: 0 0 10px;
+}
+
+.catalog-empty {
+  color: var(--muted);
+}
+
 .catalog-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -368,10 +406,17 @@ mpr-footer,
 }
 
 .provider-card-guide {
+  color: var(--accent);
+  font-weight: 720;
+  text-underline-offset: 3px;
+}
+
+.provider-card-guide::after {
   position: absolute;
   z-index: 1;
   inset: 0;
   border-radius: inherit;
+  content: '';
 }
 
 .provider-card-guide:focus-visible {
@@ -403,11 +448,12 @@ mpr-footer,
 .provider-summary {
   color: var(--muted);
   font-size: 12px;
-}
-
-.provider-summary {
   margin: 0;
   line-height: 1.45;
+}
+
+.provider-summary p {
+  margin: 0 0 4px;
 }
 
 .provider-analysis-action {
@@ -1258,6 +1304,33 @@ tbody tr:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+}
+
+.catalog-section h2,
+.instruction-step[aria-current="step"],
+.media-upload [data-media-import] {
+  scroll-margin-top: 72px;
+}
+
+.instruction-step[aria-current="step"] {
+  border-color: var(--accent);
+}
+
+.guide-topic-note {
+  margin: 8px 0 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 720;
+}
+
+.guide-csv-header {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.guide-csv-header code {
+  display: block;
+  padding: 10px;
 }
 
 .instruction-step-number {

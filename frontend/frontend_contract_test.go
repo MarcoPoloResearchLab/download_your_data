@@ -14,6 +14,7 @@ type frontendDataContract struct {
 	TitleLinks             frontendTitleLinksContract              `json:"title_links"`
 	Credits                frontendCreditsContract                 `json:"credits"`
 	ProviderRegistry       []frontendProviderDefinition            `json:"provider_registry"`
+	Catalog                applicationCatalog                      `json:"catalog"`
 	InstructionScreenshots map[string][]instructionScreenshotAsset `json:"instruction_screenshots"`
 	Strings                map[string]frontendLocalizedContract    `json:"strings"`
 }
@@ -41,6 +42,7 @@ type frontendProviderDefinition struct {
 type frontendLocalizedContract struct {
 	SiteTitle string                      `json:"site_title"`
 	UI        map[string]json.RawMessage  `json:"ui"`
+	Catalog   applicationLocalizedCatalog `json:"catalog"`
 	Platforms []frontendLocalizedProvider `json:"platforms"`
 }
 
@@ -55,6 +57,7 @@ type frontendLocalizedProvider struct {
 }
 
 type frontendStep struct {
+	ID           string `json:"id"`
 	Text         string `json:"text"`
 	ScreenshotID string `json:"screenshot_id"`
 	Alt          string `json:"alt"`
@@ -92,6 +95,7 @@ func TestFrontendProviderWorkspaceContract(testContext *testing.T) {
 		{ID: "google-authenticator", Surface: "tool", CatalogPath: "/tools/google-authenticator/", IconSrc: "images/providers/google-authenticator.png"},
 		{ID: "amazon", Surface: "guide", CatalogPath: "#guide/amazon", IconSrc: "images/providers/amazon.png"},
 		{ID: "apple-passwords", Surface: "guide", CatalogPath: "/tools/password-merger/", IconSrc: "images/providers/apple-passwords.png"},
+		{ID: "crunchyroll", Surface: "format", CatalogPath: "#guide/crunchyroll", IconSrc: "images/providers/crunchyroll.png"},
 	}
 	if !reflect.DeepEqual(data.ProviderRegistry, expectedRegistry) {
 		testContext.Fatalf("provider registry = %#v; want %#v", data.ProviderRegistry, expectedRegistry)
@@ -106,6 +110,7 @@ func TestFrontendProviderWorkspaceContract(testContext *testing.T) {
 	}
 
 	expectedLocales := []string{"en", "es", "fr", "ru"}
+	validateFrontendCatalog(testContext, data, expectedLocales)
 	if len(data.Strings) != len(expectedLocales) {
 		testContext.Fatalf("locale count = %d; want %d", len(data.Strings), len(expectedLocales))
 	}
@@ -159,9 +164,10 @@ func TestFrontendProviderWorkspaceContract(testContext *testing.T) {
 					expectedRegistry[providerIndex].ID,
 				)
 			}
-			if expectedRegistry[providerIndex].Surface == "tool" {
+			surface := expectedRegistry[providerIndex].Surface
+			if surface == "tool" || surface == "format" {
 				if len(provider.Steps) != 0 || len(provider.Refs) != 0 {
-					testContext.Fatalf("locale %q tool provider %q must not contain guide content", localeID, provider.ID)
+					testContext.Fatalf("locale %q provider %q must not contain export instructions", localeID, provider.ID)
 				}
 				continue
 			}
@@ -277,6 +283,100 @@ func TestFrontendProviderWorkspaceContract(testContext *testing.T) {
 	}
 	if len(canonicalUIKeys) < 120 {
 		testContext.Fatalf("localized UI key count = %d; want at least 120", len(canonicalUIKeys))
+	}
+}
+
+func validateFrontendCatalog(testContext *testing.T, data frontendDataContract, locales []string) {
+	testContext.Helper()
+
+	expectedSections := []string{"viewing-history", "social-activity", "orders-purchases", "conversations", "account-data-tools"}
+	if !reflect.DeepEqual(data.Catalog.Sections, expectedSections) {
+		testContext.Fatalf("catalog sections = %v; want %v", data.Catalog.Sections, expectedSections)
+	}
+	type catalogExpectation struct {
+		provider string
+		section  string
+		action   string
+		topic    *applicationGuideTopic
+	}
+	expectedTasks := map[string]catalogExpectation{
+		"netflix-viewing":             {provider: "netflix", section: "viewing-history", action: "viewing-history"},
+		"prime-video-viewing":         {provider: "amazon", section: "viewing-history", action: "viewing-history", topic: &applicationGuideTopic{ID: "prime-video", StepID: "request-category"}},
+		"youtube-history":             {provider: "youtube", section: "viewing-history"},
+		"crunchyroll-profile":         {provider: "crunchyroll", section: "viewing-history", action: "crunchyroll-import"},
+		"facebook-posts":              {provider: "facebook", section: "social-activity", topic: &applicationGuideTopic{ID: "posts-photos", StepID: "select-information"}},
+		"instagram-activity":          {provider: "instagram", section: "social-activity"},
+		"threads-activity":            {provider: "threads", section: "social-activity"},
+		"linkedin-activity":           {provider: "linkedin", section: "social-activity"},
+		"tiktok-activity":             {provider: "tiktok", section: "social-activity"},
+		"x-posts":                     {provider: "x", section: "social-activity"},
+		"amazon-orders":               {provider: "amazon", section: "orders-purchases", topic: &applicationGuideTopic{ID: "your-orders", StepID: "request-category"}},
+		"openai-conversations":        {provider: "openai", section: "conversations", action: "openai"},
+		"whatsapp-chats":              {provider: "whatsapp", section: "conversations"},
+		"facebook-messages":           {provider: "facebook", section: "conversations", topic: &applicationGuideTopic{ID: "messages", StepID: "select-information"}},
+		"google-account":              {provider: "google", section: "account-data-tools"},
+		"google-authenticator-export": {provider: "google-authenticator", section: "account-data-tools"},
+		"password-merger":             {provider: "apple-passwords", section: "account-data-tools"},
+		"whatsapp-account":            {provider: "whatsapp", section: "account-data-tools"},
+	}
+	if len(data.Catalog.Entries) != len(expectedTasks) {
+		testContext.Fatalf("catalog entry count = %d; want %d", len(data.Catalog.Entries), len(expectedTasks))
+	}
+	taskIDs := make(map[string]bool, len(expectedTasks))
+	for _, task := range data.Catalog.Entries {
+		expected, exists := expectedTasks[task.ID]
+		if !exists || taskIDs[task.ID] || task.Provider != expected.provider ||
+			task.Section != expected.section || task.Action != expected.action ||
+			!reflect.DeepEqual(task.Topic, expected.topic) {
+			testContext.Fatalf("unexpected catalog entry %q: %+v", task.ID, task)
+		}
+		taskIDs[task.ID] = true
+	}
+
+	for _, localeID := range locales {
+		locale := data.Strings[localeID]
+		copy := locale.Catalog
+		if len(copy.SectionNames) != len(expectedSections) || len(copy.Entries) != len(expectedTasks) {
+			testContext.Fatalf("locale %q catalog copy does not cover every section and entry", localeID)
+		}
+		for _, value := range []string{copy.Heading, copy.SearchLabel, copy.CategoriesLabel,
+			copy.NoResults, copy.FormatHelp, copy.ImportCSV, copy.CSVHeader, copy.CSVDetails} {
+			if strings.TrimSpace(value) == "" {
+				testContext.Fatalf("locale %q has incomplete catalog copy", localeID)
+			}
+		}
+		for _, section := range expectedSections {
+			if strings.TrimSpace(copy.SectionNames[section]) == "" {
+				testContext.Fatalf("locale %q has no label for section %q", localeID, section)
+			}
+		}
+
+		providers := make(map[string]frontendLocalizedProvider, len(locale.Platforms))
+		for _, provider := range locale.Platforms {
+			providers[provider.ID] = provider
+		}
+		for taskID, task := range expectedTasks {
+			entry := copy.Entries[taskID]
+			if strings.TrimSpace(entry.Label) == "" || len(entry.Keywords) == 0 {
+				testContext.Fatalf("locale %q has incomplete task copy for %q", localeID, taskID)
+			}
+			for _, keyword := range entry.Keywords {
+				if strings.TrimSpace(keyword) == "" {
+					testContext.Fatalf("locale %q task %q has an empty search keyword", localeID, taskID)
+				}
+			}
+			if task.topic != nil {
+				matchingSteps := 0
+				for _, step := range providers[task.provider].Steps {
+					if step.ID == task.topic.StepID {
+						matchingSteps++
+					}
+				}
+				if matchingSteps != 1 || strings.TrimSpace(entry.TopicHint) == "" {
+					testContext.Fatalf("locale %q task %q must highlight exactly one guide step", localeID, taskID)
+				}
+			}
+		}
 	}
 }
 

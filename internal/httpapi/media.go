@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/authentication"
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/crunchyroll"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/media"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/enrichment"
 	netflixlibrary "github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/library"
@@ -38,11 +39,9 @@ type primeSelectionRequest struct {
 func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, registry *netflixWorkspaceRegistry, logger *slog.Logger) {
 	withStore := func(operation func(*primevideo.Store, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(writer http.ResponseWriter, request *http.Request) {
-			if strings.HasPrefix(request.URL.Path, primeProviderPath) {
-				if err := requireQueryKeys(request, nil); err != nil {
-					writeRequestError(writer, http.StatusBadRequest, "invalid_query")
-					return
-				}
+			if err := requireQueryKeys(request, nil); err != nil {
+				writeRequestError(writer, http.StatusBadRequest, "invalid_query")
+				return
 			}
 			user, err := authentication.UserFromRequest(request)
 			if err != nil {
@@ -192,15 +191,10 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 		writer.WriteHeader(http.StatusNoContent)
 	}))
 	reportHandler := func(export bool) http.HandlerFunc {
-		return withStore(func(store *primevideo.Store, writer http.ResponseWriter, request *http.Request) {
+		return func(writer http.ResponseWriter, request *http.Request) {
 			filter, err := mediaFilter(request)
 			if err != nil {
 				writeRequestError(writer, http.StatusBadRequest, "invalid_query")
-				return
-			}
-			records, err := store.Records(request.Context())
-			if err != nil {
-				writeMediaError(writer, logger, err)
 				return
 			}
 			user, err := authentication.UserFromRequest(request)
@@ -208,19 +202,47 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 				writeRequestError(writer, http.StatusInternalServerError, "internal_error")
 				return
 			}
-			workspace, release, err := registry.acquire(user)
-			if err != nil {
-				writeMediaError(writer, logger, err)
-				return
+			var records []media.Record
+			if filter.IncludesProvider(media.PrimeVideo) {
+				err = operations.transaction(request.Context(), user, func(store *primevideo.Store) error {
+					primeRecords, readError := store.Records(request.Context())
+					records = primeRecords
+					return readError
+				})
+				if err != nil {
+					writeMediaError(writer, logger, err)
+					return
+				}
 			}
-			defer release()
-			netflixRecords, err := netflixMediaRecords(request, workspace)
-			if err != nil {
-				writeMediaError(writer, logger, err)
-				return
+			if filter.IncludesProvider(media.Netflix) {
+				workspace, release, acquireError := registry.acquire(user)
+				if acquireError != nil {
+					writeMediaError(writer, logger, acquireError)
+					return
+				}
+				netflixRecords, readError := netflixMediaRecords(request, workspace)
+				release()
+				if readError != nil {
+					writeMediaError(writer, logger, readError)
+					return
+				}
+				records = append(records, netflixRecords...)
 			}
-			records = append(records, netflixRecords...)
+			if filter.IncludesProvider(media.Crunchyroll) {
+				paths, workspaceError := operations.config.UserWorkspace(user)
+				if workspaceError != nil {
+					writeCrunchyrollError(writer, logger, workspaceError)
+					return
+				}
+				archive, readError := crunchyroll.Read(request.Context(), paths.Root())
+				if readError != nil {
+					writeCrunchyrollError(writer, logger, readError)
+					return
+				}
+				records = append(records, archive.Records()...)
+			}
 			if export {
+				writer.Header().Set("Cache-Control", "no-store")
 				writer.Header().Set("Content-Type", "text/csv; charset=utf-8")
 				writer.Header().Set("Content-Disposition", `attachment; filename="viewing-history.csv"`)
 				if err := media.ExportCSV(writer, records, filter); err != nil {
@@ -246,7 +268,7 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 				return
 			}
 			writeJSON(writer, logger, http.StatusOK, report)
-		})
+		}
 	}
 	routes.HandleFunc("GET "+viewingHistoryPath, reportHandler(false))
 	routes.HandleFunc("GET "+viewingHistoryPath+"/export", reportHandler(true))

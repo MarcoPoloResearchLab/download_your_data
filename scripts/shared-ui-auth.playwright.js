@@ -75,7 +75,8 @@ async page => {
   const viewportWidths = [320, 390, 768, 769, 1280];
   for (const width of viewportWidths) {
     await page.setViewportSize({width,height:900});
-    await page.goto(`${baseURL}/#app/viewing-history`, {waitUntil:'domcontentloaded'});
+    const workspaceHash = width === 320 ? '#app/viewing-history?import=crunchyroll' : '#app/viewing-history';
+    await page.goto(`${baseURL}/${workspaceHash}`, {waitUntil:'domcontentloaded'});
     await page.locator('[data-fixture-google]').waitFor().catch(async error => { throw new Error(error.message + JSON.stringify({errors, state:await page.evaluate(() => ({auth:document.querySelector('#app-header')?.getAttribute('auth-config'), google:!!window.google, mpr:!!window.MPRUI}))})); });
     assert(await page.locator('.workspace-gate').count() === 1, 'anonymous workspace stays gated');
     assert(!(await page.locator('#credits-button').isVisible()), 'signed-out header hides Credits');
@@ -99,6 +100,20 @@ async page => {
     assert(await page.locator('#credits-button').getAttribute('hidden') === null, 'authenticated state reveals Credits');
     assert(protectedAttempts - attemptsBefore === 2, 'protected read retries once after recovery');
     assert(recoveryRequests > sessionsBefore, 'shared session endpoint performs recovery');
+    if (width === 320) {
+      assert(await page.evaluate(() => location.hash) === workspaceHash, 'sign-in retains the incoming Crunchyroll import route');
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Crunchyroll CSV');
+    }
+    await page.evaluate(() => {location.hash = '#catalog';});
+    await page.locator('.catalog').waitFor();
+    assert(await page.locator('.catalog .provider-analysis-action').count() === 4, 'signed-in catalog exposes the supported private actions');
+    assert(await page.locator('.catalog .page-heading a[href="#app/viewing-history"]').isVisible(), 'signed-in catalog retains the Viewing history shortcut');
+    await page.locator('.provider-card[data-entry-id="crunchyroll-profile"] .provider-analysis-action').click();
+    await page.locator('.media-workspace').waitFor();
+    const crunchyrollImport = page.getByRole('button', {name: 'Crunchyroll CSV', exact: true});
+    await crunchyrollImport.waitFor();
+    assert(await crunchyrollImport.evaluate(button => button === document.activeElement), 'signed-in catalog import focuses the Crunchyroll file button');
+    assert(await page.evaluate(() => location.hash) === '#app/viewing-history?import=crunchyroll', 'shared authentication retains Crunchyroll import intent');
     mutationPending = true;
     const mutationsBefore = mutationAttempts;
     const mutationRecoveryBefore = recoveryRequests;
@@ -129,6 +144,13 @@ async page => {
     assert(!(await page.locator('#credits-button').isVisible()), 'logout hides Credits');
     await assertHeaderAccountOrder('[data-fixture-google]');
     assert(await page.locator('.media-workspace').count() === 0, 'logout clears private workspace');
+    await page.evaluate(() => {location.hash = '#catalog';});
+    await page.locator('.catalog').waitFor();
+    assert(
+      await page.locator('.catalog .provider-analysis-action').count() === 0 &&
+        await page.locator('.catalog .page-heading a[href="#app/viewing-history"]').count() === 0,
+      'signed-out catalog removes every private import, analysis, and workspace shortcut'
+    );
   }
   assert(googleExchanges === viewportWidths.length, 'all viewport flows exchange a Google credential');
   assert(errors.length === 0, `browser errors: ${errors.join('; ')}`);

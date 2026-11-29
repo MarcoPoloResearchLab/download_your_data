@@ -18,8 +18,11 @@ readonly binary_path="$2"
 readonly expected_command="${binary_path} serve"
 readonly repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly compose_file="${repository_root}/configs/docker-compose.local.yml"
-readonly tauth_config_file="${repository_root}/configs/tauth.local.yml"
-readonly signing_key_marker="GENERATE_ON_FIRST_MAKE_UP"
+readonly managed_tauth_project="tauth-local"
+readonly managed_tauth_volume="${managed_tauth_project}_tauth_data"
+readonly managed_tauth_network="${managed_tauth_project}_default"
+readonly managed_tauth_port="8082"
+readonly managed_tauth_origin="http://localhost:${managed_tauth_port}"
 readonly compose_project="$(
   printf '%s' "${repository_root}" |
     cksum |
@@ -37,6 +40,7 @@ else
 fi
 readonly state_directory
 readonly state_file="${state_directory}/download-your-data-server.state"
+readonly state_temp="${state_file}.tmp.$$"
 
 if [[ $# -eq 4 ]]; then
   local_environment_path="$4"
@@ -47,11 +51,16 @@ readonly local_environment_path
 
 recorded_pid=""
 recorded_start=""
+# EXIT traps run after a failed startup can unwind bring_up's local scope.
+child_pid=""
+child_start=""
+stack_started="false"
 
 is_local_environment_name() {
   case "$1" in
     DOWNLOAD_YOUR_DATA_ADDRESS | \
       DOWNLOAD_YOUR_DATA_LOCAL_APP_UPSTREAM | \
+      DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT | \
       DOWNLOAD_YOUR_DATA_DATA_DIR | \
       DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN | \
       DOWNLOAD_YOUR_DATA_API_ORIGIN | \
@@ -76,6 +85,7 @@ clear_local_environment() {
   unset \
     DOWNLOAD_YOUR_DATA_ADDRESS \
     DOWNLOAD_YOUR_DATA_LOCAL_APP_UPSTREAM \
+    DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT \
     DOWNLOAD_YOUR_DATA_DATA_DIR \
     DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN \
     DOWNLOAD_YOUR_DATA_API_ORIGIN \
@@ -90,54 +100,6 @@ clear_local_environment() {
     DOWNLOAD_YOUR_DATA_INFERENCE_BOUNDARY
 }
 
-initialize_local_signing_key() {
-  local environment_line
-  local environment_name
-  local environment_value
-  local marker_count
-  local signing_key
-  local temporary_environment
-
-  marker_count="$(
-    awk -F= \
-      -v expected_name="DOWNLOAD_YOUR_DATA_TAUTH_JWT_SIGNING_KEY" \
-      -v expected_value="${signing_key_marker}" \
-      '
-        $1 == expected_name &&
-          substr($0, length($1) + 2) == expected_value {
-          count += 1
-        }
-        END { print count + 0 }
-      ' \
-      "${local_environment_path}"
-  )"
-  [[ "${marker_count}" -le 1 ]] ||
-    fail "${local_environment_path} contains more than one signing-key bootstrap marker"
-  [[ "${marker_count}" -eq 1 ]] || return 0
-
-  command -v openssl >/dev/null 2>&1 ||
-    fail "openssl is required to initialize the private local signing key"
-  signing_key="$(openssl rand -hex 48)"
-  [[ "${#signing_key}" -eq 96 ]] ||
-    fail "could not initialize the private local signing key"
-
-  umask 077
-  temporary_environment="$(mktemp "${local_environment_path}.tmp.XXXXXX")"
-  while IFS= read -r environment_line || [[ -n "${environment_line}" ]]; do
-    environment_name="${environment_line%%=*}"
-    environment_value="${environment_line#*=}"
-    if [[ "${environment_name}" == "DOWNLOAD_YOUR_DATA_TAUTH_JWT_SIGNING_KEY" &&
-      "${environment_value}" == "${signing_key_marker}" ]]; then
-      printf '%s=%s\n' "${environment_name}" "${signing_key}" \
-        >>"${temporary_environment}"
-      continue
-    fi
-    printf '%s\n' "${environment_line}" >>"${temporary_environment}"
-  done <"${local_environment_path}"
-  chmod 600 "${temporary_environment}"
-  mv "${temporary_environment}" "${local_environment_path}"
-}
-
 load_local_environment() {
   local environment_line
   local environment_line_number
@@ -148,9 +110,6 @@ load_local_environment() {
 
   [[ -f "${local_environment_path}" && ! -L "${local_environment_path}" ]] ||
     fail "missing private local environment at ${local_environment_path}"
-  chmod 600 "${local_environment_path}" ||
-    fail "could not protect private local environment at ${local_environment_path}"
-  initialize_local_signing_key
 
   clear_local_environment
   environment_line_number=0
@@ -183,6 +142,7 @@ load_local_environment() {
   for required_name in \
     DOWNLOAD_YOUR_DATA_ADDRESS \
     DOWNLOAD_YOUR_DATA_LOCAL_APP_UPSTREAM \
+    DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT \
     DOWNLOAD_YOUR_DATA_DATA_DIR \
     DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN \
     DOWNLOAD_YOUR_DATA_API_ORIGIN \
@@ -200,6 +160,10 @@ load_local_environment() {
     esac
   done
 
+  [[ "${DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT}" == /* ]] ||
+    fail "DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT must be an absolute path to TAuth"
+  [[ "${DOWNLOAD_YOUR_DATA_TAUTH_JWT_SIGNING_KEY}" != "GENERATE_ON_FIRST_MAKE_UP" ]] ||
+    fail "set DOWNLOAD_YOUR_DATA_TAUTH_JWT_SIGNING_KEY to the managed tenant key in place of GENERATE_ON_FIRST_MAKE_UP"
   [[ "${DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN}" == "${DOWNLOAD_YOUR_DATA_API_ORIGIN}" &&
     "${DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN}" == "${DOWNLOAD_YOUR_DATA_TAUTH_URL}" ]] ||
     fail "local public, API, and TAuth origins must use one same-origin front door"
@@ -215,15 +179,63 @@ require_stack_tools() {
   command -v curl >/dev/null 2>&1 ||
     fail "curl is required to verify local stack readiness"
   command -v docker >/dev/null 2>&1 ||
-    fail "Docker is required to run the local TAuth stack"
+    fail "Docker is required to run the local stack"
   docker compose version >/dev/null 2>&1 ||
-    fail "Docker Compose is required to run the local TAuth stack"
+    fail "Docker Compose is required to run the local stack"
   docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 ||
     fail "the Docker engine is not available"
   [[ -f "${compose_file}" && ! -L "${compose_file}" ]] ||
     fail "local Compose contract is not a regular file: ${compose_file}"
-  [[ -f "${tauth_config_file}" && ! -L "${tauth_config_file}" ]] ||
-    fail "local TAuth contract is not a regular file: ${tauth_config_file}"
+}
+
+ensure_managed_tauth() {
+  local tauth_root
+  local tauth_runtime
+  local container_id
+  local container_details
+  local expected_mounts_and_network
+
+  [[ -f "${DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT}/local/compose.yml" ]] ||
+    fail "missing TAuth Compose file at ${DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT}/local/compose.yml"
+  tauth_root="$(cd "${DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT}" && pwd -P)"
+  tauth_runtime="${tauth_root}/.cache/tauth-local"
+  [[ -f "${tauth_runtime}/runtime.env" ]] ||
+    fail "missing managed TAuth runtime at ${tauth_runtime}/runtime.env"
+  grep -q '^TAUTH_LOCAL_OAUTH_SIGNING_KEY_BASE64=.' "${tauth_runtime}/runtime.env" ||
+    fail "${tauth_runtime}/runtime.env must define TAUTH_LOCAL_OAUTH_SIGNING_KEY_BASE64"
+  docker volume inspect "${managed_tauth_volume}" >/dev/null 2>&1 ||
+    fail "missing managed TAuth volume ${managed_tauth_volume}"
+
+  container_id="$(docker ps --all \
+    --filter "label=com.docker.compose.project=${managed_tauth_project}" \
+    --filter label=com.docker.compose.service=tauth \
+    --filter label=com.docker.compose.oneoff=False \
+    --quiet)"
+  [[ "${container_id}" != *$'\n'* ]] ||
+    fail "expected one ${managed_tauth_project} API container"
+  if [[ -n "${container_id}" ]]; then
+    container_details="$(docker container inspect --format '
+{{- .State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}
+{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Name}}{{end}}{{end}}
+{{range .Mounts}}{{if eq .Destination "/config/service.yaml"}}{{.Type}} {{.Source}}{{end}}{{end}}
+{{range index .HostConfig.PortBindings "8080/tcp"}}{{.HostIp}}:{{.HostPort}}{{println}}{{end -}}
+{{range $name, $network := .NetworkSettings.Networks}}{{println $name}}{{end}}' "${container_id}")"
+    expected_mounts_and_network="$(printf '%s\n' \
+      "volume ${managed_tauth_volume}" "bind ${tauth_root}/local/service.yaml" \
+      "127.0.0.1:${managed_tauth_port}" "${managed_tauth_network}")"
+    [[ "${container_details#*$'\n'}" == "${expected_mounts_and_network}" ]] ||
+      fail "${managed_tauth_project} API container does not match the managed volume, service config, loopback port, and network"
+    if [[ "${container_details%%$'\n'*}" == "running healthy" ]]; then
+      return 0
+    fi
+  fi
+
+  TAUTH_LOCAL_RUNTIME="${tauth_runtime}" \
+    TAUTH_LOCAL_API_PORT="${managed_tauth_port}" \
+    TAUTH_LOCAL_API_ORIGIN="${managed_tauth_origin}" \
+    docker compose --project-name "${managed_tauth_project}" \
+      --file "${tauth_root}/local/compose.yml" --env-file /dev/null \
+      up --detach --no-deps --no-recreate --wait --wait-timeout 90 tauth
 }
 
 compose_with_profile() {
@@ -284,13 +296,26 @@ wait_for_application_health() {
   fail "application did not become ready at ${health_url}"
 }
 
+verify_tauth_endpoint() {
+  local url="$1"
+  local expected_status="$2"
+  local status
+
+  status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+    --max-time 2 \
+    --header "Origin: ${DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN}" \
+    --header "X-TAuth-Tenant: ${DOWNLOAD_YOUR_DATA_TAUTH_TENANT_ID}" \
+    "${url}" 2>/dev/null || true)"
+  [[ "${status}" == "${expected_status}" ]] ||
+    fail "TAuth tenant ${DOWNLOAD_YOUR_DATA_TAUTH_TENANT_ID} at ${url} returned HTTP ${status:-unreachable}; expected ${expected_status}"
+}
+
 wait_for_front_door() {
   local attempt
-  local auth_status
   local browser_config
   local front_ready
   local front_health_url
-  local me_status
+  local tauth_origin="${DOWNLOAD_YOUR_DATA_TAUTH_URL%/}"
 
   front_health_url="${DOWNLOAD_YOUR_DATA_API_ORIGIN%/}/api/health"
   front_ready="false"
@@ -308,25 +333,10 @@ wait_for_front_door() {
   [[ "${front_ready}" == "true" ]] ||
     fail "local front door did not become ready at ${front_health_url}"
 
-  auth_status="$(
-    curl --silent --output /dev/null --write-out '%{http_code}' \
-      --max-time 2 \
-      --header "Origin: ${DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN}" \
-      "${DOWNLOAD_YOUR_DATA_TAUTH_URL%/}/auth/session" 2>/dev/null ||
-      true
-  )"
-  [[ "${auth_status}" == "204" ]] ||
-    fail "anonymous TAuth session boundary returned HTTP ${auth_status:-unreachable}; expected 204"
-
-  me_status="$(
-    curl --silent --output /dev/null --write-out '%{http_code}' \
-      --max-time 2 \
-      --header "Origin: ${DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN}" \
-      "${DOWNLOAD_YOUR_DATA_TAUTH_URL%/}/me" 2>/dev/null ||
-      true
-  )"
-  [[ "${me_status}" == "401" ]] ||
-    fail "anonymous TAuth profile boundary returned HTTP ${me_status:-unreachable}; expected 401"
+  verify_tauth_endpoint "${tauth_origin}/auth/session" 204
+  verify_tauth_endpoint "${tauth_origin}/me" 401
+  "${binary_path}" verify-local-tauth ||
+    fail "verify the session signing key and cookie names for TAuth tenant ${DOWNLOAD_YOUR_DATA_TAUTH_TENANT_ID} in ${local_environment_path}"
 
   browser_config="$(
     curl --fail --silent --show-error --max-time 2 \
@@ -433,10 +443,6 @@ bring_down() {
 
 bring_up() {
   local backend_health_url
-  local child_pid
-  local child_start
-  local stack_started
-  local state_temp
   local wait_status
 
   load_local_environment
@@ -462,11 +468,6 @@ bring_up() {
   fi
 
   require_stack_tools
-
-  child_pid=""
-  child_start=""
-  stack_started="false"
-  state_temp="${state_file}.tmp.$$"
 
   cleanup() {
     rm -f "${state_temp}"
@@ -494,8 +495,9 @@ bring_up() {
   trap 'exit 143' TERM
 
   compose_with_profile config --quiet
-  stack_started="true"
-  compose_with_profile up --detach --wait tauth
+  ensure_managed_tauth
+  verify_tauth_endpoint "${managed_tauth_origin}/auth/session" 204
+  verify_tauth_endpoint "${managed_tauth_origin}/me" 401
 
   "${binary_path}" serve &
   child_pid="$!"
@@ -509,6 +511,7 @@ bring_up() {
 
   backend_health_url="$(application_health_url)"
   wait_for_application_health "${backend_health_url}"
+  stack_started="true"
   compose_with_profile up --detach --no-deps gateway
   wait_for_front_door
 

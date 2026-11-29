@@ -2,6 +2,14 @@
 
 export const MEDIA_COPY = {
   en: {
+    collection: 'Series or collection',
+    sourceStatus: 'Source status',
+    sourceFormat: 'Source format',
+    sourceLink: 'Source link',
+    revisionConflict: 'This service changed in another tab. The current version has loaded. Repeat your action.',
+    invalidCrunchyrollFile: 'Choose a Crunchyroll viewing history CSV.',
+    crunchyrollUnavailable: 'Crunchyroll history is unavailable.',
+    crunchyrollNote: 'Crunchyroll contains visible profile history entries. Calendar dates and source status are preserved. Recorded watch time is unknown.',
     heading: 'Viewing history',
     allServices: 'All services',
     provider: 'Service',
@@ -37,11 +45,11 @@ export const MEDIA_COPY = {
     yes: 'Yes',
     no: 'No',
     sourceNote:
-      'Totals combine Netflix activity entries and Prime content playback with positive recorded seconds. Each service keeps its counting unit.',
+      'Totals count Netflix activity entries, Crunchyroll history entries, and Prime content playback with positive recorded seconds.',
     watchNote:
-      'Supplementary Watch Events, searches, purchases, trailers, promotions, deleted records, and zero or unknown durations stay outside consumption totals.',
+      'Prime playback records with zero or unknown duration or marked as deleted are excluded. Supplementary Watch Events, searches, purchases, trailers, and promotions are also excluded.',
     timeNote:
-      'Prime timestamps use the selected timezone. Netflix calendar dates remain unchanged.',
+      'Prime timestamps use the selected timezone. Netflix and Crunchyroll retain their original calendar dates.',
     profileNote:
       'Prime supplies adult and child profile types, without individual profile identifiers.',
     runtimeNote:
@@ -76,7 +84,7 @@ export const MEDIA_COPY = {
     chartEmpty: 'No data is available for this chart.',
     addFiles: 'Add files',
     uploadTitle: 'Upload your viewing history',
-    uploadHint: 'Netflix CSV or Prime Video ZIP',
+    uploadHint: 'Netflix or Crunchyroll CSV, Prime Video ZIP',
     close: 'Close',
     manageFiles: 'Manage files',
     analyzing: 'Analyzing your history…',
@@ -108,9 +116,17 @@ export const MEDIA_COPY = {
       'This removes the selected service’s imported history and title details.',
     aboutReport: 'About this report',
     netflixGuide: 'Netflix export guide',
-    invalidFiles: 'Choose one Netflix CSV and one Prime Video ZIP at most.'
+    invalidFiles: 'Choose one file per service.'
   },
   es: {
+    collection: 'Serie o colección',
+    sourceStatus: 'Estado de origen',
+    sourceFormat: 'Formato de origen',
+    sourceLink: 'Enlace de origen',
+    revisionConflict: 'Los datos de este servicio cambiaron en otra pestaña. Se ha cargado la versión actual. Repite la acción.',
+    invalidCrunchyrollFile: 'Elige un CSV del historial de visualización de Crunchyroll.',
+    crunchyrollUnavailable: 'El historial de Crunchyroll no está disponible.',
+    crunchyrollNote: 'Crunchyroll contiene las entradas visibles del historial del perfil. Se conservan las fechas de calendario y el estado de origen. El tiempo de reproducción es desconocido.',
     heading: 'Historial de visualización',
     allServices: 'Todos los servicios',
     provider: 'Servicio',
@@ -146,11 +162,11 @@ export const MEDIA_COPY = {
     yes: 'Sí',
     no: 'No',
     sourceNote:
-      'Los totales combinan entradas de Netflix y reproducciones de contenido Prime con segundos positivos. Cada servicio conserva su unidad.',
+      'Los totales cuentan las entradas de actividad de Netflix, las entradas del historial de Crunchyroll y las reproducciones de contenido de Prime con una duración registrada positiva.',
     watchNote:
-      'Los eventos complementarios, búsquedas, compras, tráilers, promociones, registros eliminados y duraciones cero o desconocidas quedan fuera del total.',
+      'Se excluyen las reproducciones de Prime con duración cero o desconocida o marcadas como eliminadas. También se excluyen los eventos complementarios, las búsquedas, las compras, los tráilers y las promociones.',
     timeNote:
-      'Las marcas de Prime usan la zona seleccionada. Las fechas de Netflix no cambian.',
+      'Las marcas de tiempo de Prime usan la zona horaria seleccionada. Netflix y Crunchyroll conservan sus fechas de calendario originales.',
     profileNote:
       'Prime indica perfiles de adultos o niños, sin identificadores de perfiles individuales.',
     runtimeNote:
@@ -185,7 +201,7 @@ export const MEDIA_COPY = {
     chartEmpty: 'No hay datos disponibles para este gráfico.',
     addFiles: 'Añadir archivos',
     uploadTitle: 'Subir tu historial de visualización',
-    uploadHint: 'CSV de Netflix o ZIP de Prime Video',
+    uploadHint: 'CSV de Netflix o Crunchyroll, ZIP de Prime Video',
     close: 'Cerrar',
     manageFiles: 'Gestionar archivos',
     analyzing: 'Analizando tu historial…',
@@ -218,9 +234,17 @@ export const MEDIA_COPY = {
     aboutReport: 'Acerca de este informe',
     netflixGuide: 'Guía de exportación de Netflix',
     invalidFiles:
-      'Selecciona como máximo un CSV de Netflix y un ZIP de Prime Video.'
+      'Selecciona un archivo por servicio.'
   },
   fr: {
+    collection: 'Série ou collection',
+    sourceStatus: 'Statut d’origine',
+    sourceFormat: 'Format d’origine',
+    sourceLink: 'Lien d’origine',
+    revisionConflict: 'Les données de ce service ont changé dans un autre onglet. La version actuelle est chargée. Répétez votre action.',
+    invalidCrunchyrollFile: 'Choisissez un CSV de l’historique de visionnage Crunchyroll.',
+    crunchyrollUnavailable: 'L’historique de Crunchyroll est indisponible.',
+    crunchyrollNote: 'Crunchyroll contient les entrées visibles de l’historique du profil. Les dates du calendrier et le statut d’origine sont conservés. Le temps de lecture est inconnu.',
     heading: 'Historique de visionnage',
     allServices: 'Tous les services',
     provider: 'Service',
@@ -256,11 +280,11 @@ export const MEDIA_COPY = {
     yes: 'Oui',
     no: 'Non',
     sourceNote:
-      'Les totaux combinent les entrées Netflix et les lectures de contenu Prime avec une durée positive. Chaque service conserve son unité.',
+      'Les totaux comptent les entrées d’activité Netflix, les entrées de l’historique Crunchyroll et les lectures de contenu Prime dont la durée enregistrée est positive.',
     watchNote:
-      'Les événements complémentaires, recherches, achats, bandes-annonces, promotions, entrées supprimées et durées nulles ou inconnues sont exclus des totaux.',
+      'Les lectures Prime de durée nulle ou inconnue ou signalées comme supprimées sont exclues. Les événements complémentaires, les recherches, les achats, les bandes-annonces et les promotions sont aussi exclus.',
     timeNote:
-      'Les horodatages Prime utilisent le fuseau choisi. Les dates Netflix restent identiques.',
+      'Les horodatages Prime utilisent le fuseau choisi. Netflix et Crunchyroll conservent leurs dates calendaires d’origine.',
     profileNote:
       'Prime indique des profils adultes ou enfants, sans identifiants de profils individuels.',
     runtimeNote:
@@ -295,7 +319,7 @@ export const MEDIA_COPY = {
     chartEmpty: 'Aucune donnée n’est disponible pour ce graphique.',
     addFiles: 'Ajouter des fichiers',
     uploadTitle: 'Importer votre historique',
-    uploadHint: 'CSV Netflix ou ZIP Prime Video',
+    uploadHint: 'CSV Netflix ou Crunchyroll, ZIP Prime Video',
     close: 'Fermer',
     manageFiles: 'Gérer les fichiers',
     analyzing: 'Analyse de votre historique…',
@@ -328,9 +352,17 @@ export const MEDIA_COPY = {
     aboutReport: 'À propos de ce rapport',
     netflixGuide: 'Guide d’exportation Netflix',
     invalidFiles:
-      'Sélectionnez au maximum un CSV Netflix et un ZIP Prime Video.'
+      'Sélectionnez un fichier par service.'
   },
   ru: {
+    collection: 'Сериал или коллекция',
+    sourceStatus: 'Статус в источнике',
+    sourceFormat: 'Формат в источнике',
+    sourceLink: 'Ссылка на источник',
+    revisionConflict: 'Данные этого сервиса изменились в другой вкладке. Текущая версия загружена. Повторите действие.',
+    invalidCrunchyrollFile: 'Выберите CSV-файл с историей просмотров Crunchyroll.',
+    crunchyrollUnavailable: 'История Crunchyroll недоступна.',
+    crunchyrollNote: 'Crunchyroll содержит записи видимой истории профиля. Календарные даты и исходные статусы сохраняются. Длительность просмотра неизвестна.',
     heading: 'История просмотров',
     allServices: 'Все сервисы',
     provider: 'Сервис',
@@ -366,11 +398,11 @@ export const MEDIA_COPY = {
     yes: 'Да',
     no: 'Нет',
     sourceNote:
-      'Общий итог объединяет записи Netflix и воспроизведения контента Prime с положительной длительностью. У каждого сервиса своя единица подсчёта.',
+      'В итогах учитываются записи активности Netflix, записи истории Crunchyroll и воспроизведения контента Prime с положительной длительностью.',
     watchNote:
-      'Дополнительные события, поисковые запросы, покупки, трейлеры, реклама, удалённые записи и записи с нулевой или неизвестной длительностью исключены из итогов.',
+      'Из итогов исключаются записи воспроизведения Prime с нулевой или неизвестной длительностью либо с отметкой об удалении. Дополнительные события просмотра, поисковые запросы, покупки, трейлеры и реклама тоже исключаются.',
     timeNote:
-      'Время Prime отображается в выбранном часовом поясе. Даты Netflix остаются без изменений.',
+      'Время Prime отображается в выбранном часовом поясе. Netflix и Crunchyroll сохраняют исходные календарные даты.',
     profileNote:
       'Prime указывает взрослый или детский тип профиля без идентификатора конкретного профиля.',
     runtimeNote:
@@ -405,7 +437,7 @@ export const MEDIA_COPY = {
     chartEmpty: 'Для этого графика нет данных.',
     addFiles: 'Добавить файлы',
     uploadTitle: 'Загрузите историю просмотров',
-    uploadHint: 'CSV Netflix или ZIP Prime Video',
+    uploadHint: 'CSV Netflix или Crunchyroll, ZIP Prime Video',
     close: 'Закрыть',
     manageFiles: 'Управление файлами',
     analyzing: 'Анализ истории просмотров…',
@@ -438,6 +470,6 @@ export const MEDIA_COPY = {
     aboutReport: 'Об этом отчёте',
     netflixGuide: 'Инструкция по экспорту Netflix',
     invalidFiles:
-      'Выберите не более одного CSV Netflix и одного ZIP Prime Video.'
+      'Выберите по одному файлу для каждого сервиса.'
   }
 };
