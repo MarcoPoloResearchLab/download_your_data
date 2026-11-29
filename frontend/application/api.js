@@ -12,6 +12,7 @@ const PROVIDER_STATES = new Set([
 const GENERATION_STATES = new Set([
   'receiving',
   'validating',
+  'awaiting_mapping',
   'importing',
   'enriching',
   'ready',
@@ -90,20 +91,33 @@ export function resetAPI() {
 /** @typedef {{file:string,row:number,generation_id:string,collection?:string,format?:string,status?:string,url?:string}} MediaSource */
 /** @typedef {{id:string,provider:string,kind:string,title:string,raw_title:string,title_status:string,date:string,date_precision:string,timestamp?:string,end_timestamp?:string,interval_status?:string,recorded_seconds:number|null,completion:string,content_type:string,profile_type:string,profile_label?:string,autoplay:boolean|null,deleted:boolean|null,device?:string,audio_language?:string,subtitle_language?:string,offer_type?:string,description?:string,source:MediaSource,search_title:string,title_identity:string,match_status:string,series_title?:string,season_number?:number,episode_title?:string,episode_identity?:string,metadata?:{tmdb_id:number,media_type:string,title:string,runtime_minutes?:number}}} MediaActivity */
 /** @typedef {{label:string,count:number}} MediaCount */
-/** @typedef {{id:string,title:string,media_type:string,match_status:string,activities:number,providers:string[]}} MediaTitle */
+/** @typedef {{id:string,title:string,media_type:string,match_status:string,activities:number,latest_date:string,providers:string[]}} MediaTitle */
 /** @typedef {{period:string,label:string,count:number}} MediaPeriodCount */
 /** @typedef {{contract:string,filter:Record<string,string>,overview:{activity_count:number,source_record_count:number,unique_title_count:number,accepted_title_count:number,unresolved_title_count:number,movie_titles:number,series_titles:number,episode_count:number,unavailable_title_records:number,recorded_seconds:number,timed_records:number,unknown_duration_records:number,zero_duration_records:number,rentals:number,purchases:number,purchase_records_with_playback:number,services:{provider:string,unit:string,activities:number,recorded_seconds:number,timed_records:number}[],months:{month:string,provider:string,count:number}[],media_types:MediaCount[],monthly_media:MediaPeriodCount[],genres_by_weekday:MediaPeriodCount[],genres_by_year:MediaPeriodCount[],original_languages:MediaCount[],weekdays:MediaCount[],top_titles:MediaTitle[],genres:MediaCount[],match_coverage:MediaCount[],exclusions:MediaCount[],devices:MediaCount[],audio_languages:MediaCount[],subtitle_languages:MediaCount[]},titles:MediaTitle[],sources:{provider:string,generation_id:string,records:number,start_date:string,end_date:string}[],records:MediaActivity[],next_cursor:string,next_titles_cursor:string,revision:string}} MediaReport */
 /** @typedef {{id:string,file:string,rows:number,start_date?:string,end_date?:string}} PrimeDataset */
 /** @typedef {{id:string,state:string,analysis_level:string,datasets:string[],profile_label:string,record_count:number,completed_titles:number,total_titles:number,source_generation_id?:string,locale?:string,failure?:string,preview?:{datasets:PrimeDataset[],unsupported_files:string[],source_hash:string}}} PrimeGeneration */
 /** @typedef {{active_generation:PrimeGeneration|null,building_generation:PrimeGeneration|null,max_upload_bytes:number,max_expanded_bytes:number,tmdb_configured:boolean}} PrimeSnapshot */
-/** @typedef {{id:string,record_count:number,start_date:string,end_date:string}} CrunchyrollGeneration */
-/** @typedef {{revision:string,active_generation:CrunchyrollGeneration|null}} CrunchyrollSnapshot */
+/** @typedef {'crunchyroll'|'youtube'} SnapshotProvider */
+/** @typedef {{id:string,record_count:number,start_date:string,end_date:string}} HistoryGeneration */
+/** @typedef {{revision:string,active_generation:HistoryGeneration|null}} HistorySnapshot */
+/** @typedef {{id:number,name:string,non_empty:number,text:number,numeric:number,mdy_dates:number,iso_dates:number,timestamps:number}} ImportColumn */
+/** @typedef {{columns:ImportColumn[],sampled_rows:number,header_sha256:string}} ImportColumnProfile */
+/** @typedef {{id:string,label:string,meaning:string,required:boolean}} ImportField */
+/** @typedef {Record<string,number|null>} ImportMapping */
+/** @typedef {{id:string,label:string,fields:ImportField[],required_groups:string[][],profile:ImportColumnProfile,defaults:ImportMapping}} ImportDataset */
+/** @typedef {{id:string,provider:import('./routing.js').MediaImportProvider,datasets:ImportDataset[]}} ImportReview */
+/** @typedef {{reviews:ImportReview[],mapping_suggestions:boolean}} ImportReviews */
+/** @typedef {{review:ImportReview}} ImportReviewResponse */
 
 const PRIME_PATH = '/api/providers/prime-video';
-const CRUNCHYROLL_PATH = '/api/providers/crunchyroll';
+const HISTORY_IMPORTS = Object.freeze({
+  crunchyroll: {path: '/api/providers/crunchyroll', contentType: 'text/csv; charset=utf-8', confirmation: 'delete-crunchyroll-provider'},
+  youtube: {path: '/api/providers/youtube', contentType: 'application/zip', confirmation: 'delete-youtube-provider'}
+});
 const HISTORY_PATH = '/api/viewing-history';
+const IMPORT_REVIEWS_PATH = '/api/import-reviews';
 const PRIME_STATES = new Set(['receiving','validating','awaiting_confirmation','importing','enriching','ready','failed']);
-const MEDIA_PROVIDERS = new Set(['netflix','prime-video','crunchyroll']);
+const MEDIA_PROVIDERS = new Set(['netflix','prime-video',...Object.keys(HISTORY_IMPORTS)]);
 const MEDIA_KINDS = new Set(['activity','playback','watch_summary','search','purchase','trailer']);
 const PRIME_DATASETS = new Set(['viewing','playback_details','watch_events','searches','purchases','trailers']);
 const MEDIA_MATCHES = new Set(['not_enriched',...MATCH_STATUSES]);
@@ -111,8 +125,8 @@ const MEDIA_CONTENT_TYPES = new Set(['content','promotion','trailer','live','unk
 const MEDIA_PROFILE_TYPES = new Set(['adult','child','unknown']);
 const MEDIA_TITLE_TYPES = new Set(['movie','series','unknown']);
 const MEDIA_WEEKDAYS = new Set(['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']);
-const MEDIA_TITLE_ID = /^(tmdb:(movie|series):[1-9][0-9]{0,18}|(netflix|prime-video|crunchyroll):[a-f0-9]{64})$/;
-const CRUNCHYROLL_REVISION = /^(empty|[a-f0-9]{64})$/;
+const MEDIA_TITLE_ID = /^(tmdb:(movie|series):[1-9][0-9]{0,18}|(netflix|prime-video|crunchyroll|youtube):[a-f0-9]{64})$/;
+const HISTORY_REVISION = /^(empty|[a-f0-9]{64})$/;
 const CRUNCHYROLL_FORMATS = new Set(['Episode','Movie','Theatrical special']);
 const CALENDAR_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
 
@@ -144,6 +158,7 @@ function validateMediaTitle(title) {
   assertString(title.id,'media title identity');
   if (!MEDIA_TITLE_ID.test(title.id)) throw new Error('invalid media title identity');
   assertString(title.title,'media title');
+  assertString(title.latest_date,'media title latest date');
   requireMember(title.media_type,MEDIA_TITLE_TYPES,'media title type');
   requireMember(title.match_status,MEDIA_MATCHES,'media title match');
   assertArray(title.providers,'media title providers');
@@ -213,11 +228,11 @@ export async function createPrimeGeneration(signal, enrichment = null) {
   return validatePrimeGeneration(payload.generation);
 }
 
-/** @returns {Promise<PrimeGeneration>} */
+/** @returns {Promise<PrimeGeneration|ImportReviewResponse>} */
 export async function uploadPrimeArchive(id, file, signal) {
   if (!/^pg_[a-f0-9]{32}$/.test(id) || !(file instanceof File)) throw new Error('invalid Prime upload');
   const payload = await requestJSON(`${PRIME_PATH}/generations/${id}/archive`,{method:'PUT',headers:mutationHeaders({'Content-Type':'application/zip'}),body:file,signal});
-  return validatePrimeGeneration(payload.generation);
+  return payload.review ? {review: validateImportReview(payload.review, 'prime-video')} : validatePrimeGeneration(payload.generation);
 }
 
 /** @returns {Promise<PrimeGeneration>} */
@@ -236,55 +251,59 @@ export async function deletePrimeProvider(signal) {
   await mutateJSON(PRIME_PATH,'DELETE',{confirmation:'delete-prime-video-provider'},signal);
 }
 
-/** @returns {CrunchyrollSnapshot} */
-function validateCrunchyrollSnapshot(payload) {
-  assertObject(payload, 'Crunchyroll snapshot');
-  assertString(payload.revision, 'Crunchyroll revision');
-  if (!CRUNCHYROLL_REVISION.test(payload.revision)) throw new Error('invalid Crunchyroll revision');
+/** @returns {HistorySnapshot} */
+function validateHistorySnapshot(payload) {
+  assertObject(payload, 'history import snapshot');
+  assertString(payload.revision, 'history import revision');
+  if (!HISTORY_REVISION.test(payload.revision)) throw new Error('invalid history revision');
   const active = payload.active_generation;
   if (active === null) {
-    if (payload.revision !== 'empty') throw new Error('invalid empty Crunchyroll revision');
+    if (payload.revision !== 'empty') throw new Error('invalid empty history revision');
     return payload;
   }
-  assertObject(active, 'Crunchyroll generation');
-  assertString(active.id, 'Crunchyroll identity');
-  if (!/^[a-f0-9]{64}$/.test(active.id) || payload.revision !== active.id) throw new Error('invalid Crunchyroll identity');
-  assertCount(active.record_count, 'Crunchyroll records');
-  if (!active.record_count) throw new Error('invalid empty Crunchyroll import');
+  assertObject(active, 'history import generation');
+  assertString(active.id, 'history import identity');
+  if (!/^[a-f0-9]{64}$/.test(active.id) || payload.revision !== active.id) throw new Error('invalid history identity');
+  assertCount(active.record_count, 'history import records');
+  if (!active.record_count) throw new Error('invalid empty history import');
   for (const key of ['start_date', 'end_date']) {
-    assertString(active[key], `Crunchyroll ${key}`);
-    if (!CALENDAR_DATE.test(active[key]) || !Number.isFinite(Date.parse(active[key]))) throw new Error('invalid Crunchyroll date');
+    assertString(active[key], `history import ${key}`);
+    if (!CALENDAR_DATE.test(active[key]) || !Number.isFinite(Date.parse(active[key]))) throw new Error('invalid history date');
   }
-  if (active.start_date > active.end_date) throw new Error('invalid Crunchyroll coverage');
+  if (active.start_date > active.end_date) throw new Error('invalid history coverage');
   return payload;
 }
 
-/** @returns {Promise<CrunchyrollSnapshot>} */
-export async function getCrunchyrollProvider(signal) {
-  return validateCrunchyrollSnapshot(await requestJSON(CRUNCHYROLL_PATH, {signal}));
+/** @param {SnapshotProvider} provider */
+export async function getHistoryProvider(provider, signal) {
+  return validateHistorySnapshot(await requestJSON(HISTORY_IMPORTS[provider].path, {signal}));
 }
 
-function crunchyrollMutationHeaders(revision, contentType) {
-  if (!CRUNCHYROLL_REVISION.test(revision)) throw new Error('invalid Crunchyroll revision');
+function historyMutationHeaders(revision, contentType) {
+  if (!HISTORY_REVISION.test(revision)) throw new Error('invalid history import revision');
   return mutationHeaders({'Content-Type': contentType, 'If-Match': `"${revision}"`});
 }
 
-/** @returns {Promise<CrunchyrollSnapshot>} */
-export async function uploadCrunchyrollHistory(file, revision, signal) {
-  if (!(file instanceof File)) throw new Error('Crunchyroll import requires a File');
-  return validateCrunchyrollSnapshot(await requestJSON(CRUNCHYROLL_PATH, {
+/** @param {SnapshotProvider} provider */
+export async function uploadHistorySnapshot(provider, file, revision, signal) {
+  if (!(file instanceof File)) throw new Error('history import requires a File');
+  const {path, contentType} = HISTORY_IMPORTS[provider];
+  const payload = await requestJSON(path, {
     method: 'PUT',
-    headers: crunchyrollMutationHeaders(revision, 'text/csv; charset=utf-8'),
+    headers: historyMutationHeaders(revision, contentType),
     body: file,
     signal
-  }));
+  });
+  return payload.review ? {review: validateImportReview(payload.review, provider)} : validateHistorySnapshot(payload);
 }
 
-export async function deleteCrunchyrollProvider(revision, signal) {
-  await requestJSON(CRUNCHYROLL_PATH, {
+/** @param {SnapshotProvider} provider */
+export async function deleteHistoryProvider(provider, revision, signal) {
+  const {path, confirmation} = HISTORY_IMPORTS[provider];
+  await requestJSON(path, {
     method: 'DELETE',
-    headers: crunchyrollMutationHeaders(revision, 'application/json; charset=utf-8'),
-    body: JSON.stringify({confirmation: 'delete-crunchyroll-provider'}),
+    headers: historyMutationHeaders(revision, 'application/json; charset=utf-8'),
+    body: JSON.stringify({confirmation}),
     signal
   });
 }
@@ -303,7 +322,7 @@ export async function getMediaReport(filter,signal,cursor = '',titlesCursor = ''
   if (titlesCursor) parameters.set('titles_cursor',titlesCursor);
   const payload = await requestJSON(`${HISTORY_PATH}?${parameters}`,{signal});
   assertObject(payload,'media report');
-  if (payload.contract !== 'viewing-history-report-v2') throw new Error('invalid media report contract');
+  if (payload.contract !== 'viewing-history-report-v4') throw new Error('invalid media report contract');
   assertObject(payload.filter,'media filter');
   for (const key of ['provider','timezone','start_date','end_date','title','title_id','kind','match_status','media_type']) assertString(payload.filter[key],`media filter ${key}`);
   assertObject(payload.overview,'media overview');
@@ -386,6 +405,9 @@ export async function getMediaReport(filter,signal,cursor = '',titlesCursor = ''
         sourceURL.search || sourceURL.hash
       ) throw new Error('invalid Crunchyroll source URL');
     }
+    if (record.provider === 'youtube' && record.source.url !== undefined &&
+      !/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/.test(record.source.url))
+      throw new Error('invalid YouTube source URL');
   }
   for (const title of payload.titles) validateMediaTitle(title);
   return payload;
@@ -452,6 +474,43 @@ export async function uploadViewingActivity(generationID, file, signal) {
     }
   );
   return validateGenerationResponse(payload);
+}
+
+/** @param {import('./routing.js').MediaImportProvider|undefined} provider @returns {Promise<ImportReviews>} */
+export async function getImportReviews(provider, signal) {
+  if (provider !== undefined) requireMember(provider, MEDIA_PROVIDERS, 'import review provider');
+  const payload = await requestJSON(`${IMPORT_REVIEWS_PATH}${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`, {signal});
+  assertObject(payload, 'import reviews');
+  assertArray(payload.reviews, 'import reviews list');
+  assertBoolean(payload.mapping_suggestions, 'import mapping suggestions capability');
+  const reviews = payload.reviews.map(review => validateImportReview(review, provider));
+  if (new Set(reviews.map(review => `${review.provider}:${review.id}`)).size !== reviews.length)
+    throw new Error('duplicate import review');
+  return {reviews, mapping_suggestions: payload.mapping_suggestions};
+}
+
+/** @param {ImportReview} review */
+function importReviewPath(review) {
+  return `${IMPORT_REVIEWS_PATH}/${encodeURIComponent(review.provider)}/${encodeURIComponent(review.id)}`;
+}
+
+/** @param {ImportReview} review @param {ImportDataset} dataset @returns {Promise<ImportMapping>} */
+export async function getImportMappingSuggestions(review, dataset, signal) {
+  const payload = await mutateJSON(`${importReviewPath(review)}/mapping-suggestions`, 'POST', {dataset_id: dataset.id}, signal);
+  assertObject(payload, 'import mapping suggestions');
+  return validateImportMapping(payload.mapping, dataset.fields, dataset.profile, false);
+}
+
+/** @param {ImportReview} review @param {Record<string,ImportMapping>} datasets */
+export async function setImportColumnMapping(review, datasets, signal) {
+  const payload = await mutateJSON(`${importReviewPath(review)}/column-mapping`, 'PUT', {datasets}, signal);
+  assertObject(payload, 'import mapping acceptance');
+  if (payload.accepted !== true) throw new Error('import mapping was not accepted');
+}
+
+/** @param {ImportReview} review */
+export async function cancelImportReview(review, signal) {
+  await requestJSON(importReviewPath(review), {method: 'DELETE', headers: mutationHeaders(), signal});
 }
 
 export async function createTMDBGeneration(sourceGenerationID, locale, signal) {
@@ -809,11 +868,96 @@ function validateGeneration(generation) {
   ]) {
     assertInteger(generation[key], `generation.${key}`);
   }
+  if (generation.excluded_untitled_rows !== undefined)
+    assertInteger(generation.excluded_untitled_rows, 'generation.excluded_untitled_rows');
   if (generation.failure !== undefined) {
     assertObject(generation.failure, 'generation.failure');
     assertString(generation.failure.code, 'generation.failure.code');
+    if (generation.failure.row !== undefined)
+      assertInteger(generation.failure.row, 'generation.failure.row');
   }
   return generation;
+}
+
+/** @param {ImportColumnProfile} profile */
+function validateImportProfile(profile) {
+  assertObject(profile, 'import column profile');
+  assertArray(profile.columns, 'import columns');
+  assertCount(profile.sampled_rows, 'import sampled rows');
+  assertString(profile.header_sha256, 'import header digest');
+  if (!/^[a-f0-9]{64}$/.test(profile.header_sha256) || profile.columns.length < 1 || profile.columns.length > 128 || profile.sampled_rows > 128)
+    throw new Error('invalid import column profile');
+  const identifiers = new Set();
+  for (const [index, column] of profile.columns.entries()) {
+    assertObject(column, 'import column');
+    assertCount(column.id, 'import column ID');
+    assertString(column.name, 'import column name');
+    if (column.id !== index || identifiers.has(column.id)) throw new Error('invalid import column ID');
+    identifiers.add(column.id);
+    for (const key of ['non_empty', 'text', 'numeric', 'mdy_dates', 'iso_dates', 'timestamps']) {
+      assertCount(column[key], `import column ${key}`);
+      if (column[key] > profile.sampled_rows) throw new Error('import count exceeds sampled rows');
+    }
+  }
+}
+
+/** @param {ImportMapping} mapping @param {ImportField[]} fields @param {ImportColumnProfile} profile @param {boolean} partial @returns {ImportMapping} */
+function validateImportMapping(mapping, fields, profile, partial) {
+  assertObject(mapping, 'import field mapping');
+  const columns = new Set(profile.columns.map(column => column.id));
+  const fieldIDs = new Set(fields.map(field => field.id));
+  for (const key of Object.keys(mapping)) if (!fieldIDs.has(key)) throw new Error('unknown mapped import field');
+  const selected = new Set();
+  /** @type {ImportMapping} */
+  const normalized = {};
+  for (const field of fields) {
+    const value = partial && mapping[field.id] === undefined ? null : mapping[field.id];
+    if (value !== null) {
+      assertCount(value, `import ${field.id} column`);
+      if (!columns.has(value) || selected.has(value)) throw new Error('invalid mapped import column');
+      selected.add(value);
+    }
+    normalized[field.id] = value;
+  }
+  return normalized;
+}
+
+/** @param {ImportReview} review @param {import('./routing.js').MediaImportProvider} [provider] @returns {ImportReview} */
+function validateImportReview(review, provider) {
+  assertObject(review, 'import review');
+  requireMember(review.provider, MEDIA_PROVIDERS, 'import review provider');
+  if ((provider && review.provider !== provider) || !/^(ng|pg|im)_[a-f0-9]{32}$/.test(review.id))
+    throw new Error('invalid import review identity');
+  assertArray(review.datasets, 'import review datasets');
+  if (!review.datasets.length) throw new Error('empty import review');
+  const datasetIDs = new Set();
+  const datasets = review.datasets.map(dataset => {
+    assertObject(dataset, 'import dataset');
+    assertString(dataset.id, 'import dataset ID');
+    assertString(dataset.label, 'import dataset label');
+    if (!/^[a-z][a-z0-9_-]*$/.test(dataset.id) || datasetIDs.has(dataset.id)) throw new Error('invalid import dataset ID');
+    datasetIDs.add(dataset.id);
+    assertArray(dataset.fields, 'import dataset fields');
+    if (!dataset.fields.length) throw new Error('empty import dataset fields');
+    const fieldIDs = new Set();
+    for (const field of dataset.fields) {
+      assertObject(field, 'import field');
+      for (const key of ['id', 'label', 'meaning']) assertString(field[key], `import field ${key}`);
+      assertBoolean(field.required, 'import field requirement');
+      if (!/^[a-z][a-z0-9_-]*$/.test(field.id) || fieldIDs.has(field.id)) throw new Error('invalid import field ID');
+      fieldIDs.add(field.id);
+    }
+    const groups = dataset.required_groups === undefined ? [] : dataset.required_groups;
+    assertArray(groups, 'import required groups');
+    for (const group of groups) {
+      assertArray(group, 'import required group');
+      if (!group.length || new Set(group).size !== group.length || group.some(id => !fieldIDs.has(id)))
+        throw new Error('invalid import required group');
+    }
+    validateImportProfile(dataset.profile);
+    return {...dataset, required_groups: groups, defaults: validateImportMapping(dataset.defaults, dataset.fields, dataset.profile, true)};
+  });
+  return {...review, datasets};
 }
 
 function validateFilter(filter) {

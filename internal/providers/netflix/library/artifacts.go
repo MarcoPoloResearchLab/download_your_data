@@ -494,6 +494,7 @@ func writeRecordsAtomic(
 		payload := persistedRecord{
 			Contract:             recordsContract,
 			Index:                int64(recordIndex + 1),
+			SourceRow:            activity.SourceRow(),
 			RawTitle:             activity.RawTitle(),
 			RawDate:              activity.RawDate(),
 			DateISO:              activity.Date().ISO(),
@@ -803,8 +804,13 @@ func readActivityPage(
 			snapshot := metadataSnapshot(metadata)
 			metadataValue = &snapshot
 		}
+		sourceRow := activity.SourceRow()
+		if sourceRow == 0 {
+			sourceRow = int(payload.Index) + 1
+		}
 		activities = append(activities, Activity{
 			Index:                payload.Index,
+			SourceRow:            sourceRow,
 			RawTitle:             activity.RawTitle(),
 			RawDate:              activity.RawDate(),
 			DateISO:              activity.Date().ISO(),
@@ -848,7 +854,7 @@ func decodePersistedRecord(
 			decodeError,
 		)
 	}
-	activity, activityError := netflix.NewViewingActivity(payload.RawTitle, payload.RawDate)
+	activity, activityError := netflix.NewViewingActivityAtRow(payload.RawTitle, payload.RawDate, payload.SourceRow)
 	if activityError != nil {
 		return netflix.ActivityRecord{}, newLibraryError(
 			ErrorInvalidPersistence,
@@ -860,6 +866,7 @@ func decodePersistedRecord(
 	identity := activity.TitleIdentity()
 	if payload.Contract != recordsContract ||
 		payload.Index != expectedIndex ||
+		(payload.SourceRow != 0 && (int64(payload.SourceRow) <= expectedIndex || payload.SourceRow > product.MaxNetflixViewingRows+1)) ||
 		payload.DateISO != activity.Date().ISO() ||
 		payload.DerivedTitle != identity.SearchTitle() ||
 		payload.TitleIdentity != identity.Key() ||

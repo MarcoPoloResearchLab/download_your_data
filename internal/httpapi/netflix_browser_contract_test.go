@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,13 +29,33 @@ func TestNetflixBrowserWorkspaceContract(testContext *testing.T) {
 	}
 	testContext.Parallel()
 
+	var suggestionCalls atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, readError := io.ReadAll(io.LimitReader(request.Body, 1<<20))
+		if readError != nil || request.URL.Path != "/v1/systemone" {
+			testContext.Error("unexpected browser mapping suggestion request")
+		}
+		for _, privateValue := range []string{"Synthetic Film", "Synthetic Series", "1/1/24", "1/1/26", "header_sha256"} {
+			if strings.Contains(string(body), privateValue) {
+				testContext.Error("browser mapping suggestion exposed a source value")
+			}
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		if suggestionCalls.Add(1) == 1 {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(writer, `{"error":{"code":"synthetic_unavailable"}}`)
+			return
+		}
+		fmt.Fprint(writer, fakeNetflixMappingResult)
+	}))
+	defer proxy.Close()
 	server := httptest.NewUnstartedServer(nil)
 	serverOrigin := "http://" + server.Listener.Addr().String()
-	config := loadTestRuntimeConfig(testContext, map[string]string{
-		"DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN": serverOrigin,
-		"DOWNLOAD_YOUR_DATA_API_ORIGIN":    serverOrigin,
-		"DOWNLOAD_YOUR_DATA_TAUTH_URL":     serverOrigin,
-	})
+	environment := fakeNetflixAdvisorEnvironment(proxy.URL)
+	environment["DOWNLOAD_YOUR_DATA_PUBLIC_ORIGIN"] = serverOrigin
+	environment["DOWNLOAD_YOUR_DATA_API_ORIGIN"] = serverOrigin
+	environment["DOWNLOAD_YOUR_DATA_TAUTH_URL"] = serverOrigin
+	config := loadTestRuntimeConfig(testContext, environment)
 	var logOutput bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logOutput, nil))
 	metadataClient := newBrowserLifecycleMetadataClient()
@@ -59,7 +80,7 @@ func TestNetflixBrowserWorkspaceContract(testContext *testing.T) {
 	fixturePath := filepath.Join(testContext.TempDir(), "viewing-activity.csv")
 	if writeError := os.WriteFile(
 		fixturePath,
-		[]byte(httpSyntheticViewingCSV),
+		[]byte("\uFEFF"+httpMappedViewingCSV),
 		0o600,
 	); writeError != nil {
 		testContext.Fatalf("write browser viewing-activity fixture: %v", writeError)
@@ -109,6 +130,9 @@ func TestNetflixBrowserWorkspaceContract(testContext *testing.T) {
 	}
 
 	creationCount, authorizedCount := tracker.snapshot()
+	if suggestionCalls.Load() != 2 {
+		testContext.Fatalf("browser mapping suggestion calls = %d; want 2", suggestionCalls.Load())
+	}
 	if creationCount != 4 || authorizedCount != 4 {
 		testContext.Fatalf(
 			"TMDB browser creation attempts = %d authorized=%d; want 4 and 4",

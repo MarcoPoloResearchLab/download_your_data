@@ -19,14 +19,16 @@ func TestViewingActivityCSVContract(testContext *testing.T) {
 	}
 	defer fixture.Close()
 
-	activities, parseError := netflix.ParseViewingActivity(
+	imported, parseError := netflix.ParseViewingActivity(
 		context.Background(),
 		fixture,
 		limits,
+		netflix.AllDates(),
 	)
 	if parseError != nil {
 		testContext.Fatalf("parse synthetic viewing fixture: %v", parseError)
 	}
+	activities := imported.Activities
 	if len(activities) != 9 {
 		testContext.Fatalf("activity count = %d; want 9", len(activities))
 	}
@@ -76,20 +78,97 @@ func TestViewingActivityCSVContract(testContext *testing.T) {
 
 func TestViewingActivityCSVAcceptsCanonicalColumnOrderIndependence(testContext *testing.T) {
 	limits := mustCSVLimits(testContext, 10, 128, 256)
-	activities, parseError := netflix.ParseViewingActivity(
+	imported, parseError := netflix.ParseViewingActivity(
 		context.Background(),
 		strings.NewReader("Date,Title\n02/03/26,Column Order\n"),
 		limits,
+		netflix.AllDates(),
 	)
 	if parseError != nil {
 		testContext.Fatalf("parse reversed canonical columns: %v", parseError)
 	}
+	activities := imported.Activities
 	if len(activities) != 1 {
 		testContext.Fatalf("activity count = %d; want 1", len(activities))
 	}
 	if activities[0].RawTitle() != "Column Order" ||
 		activities[0].RawDate() != "02/03/26" {
 		testContext.Fatalf("unexpected activity: title=%q date=%q", activities[0].RawTitle(), activities[0].RawDate())
+	}
+}
+
+func TestViewingActivityCSVMapsColumnsByName(testContext *testing.T) {
+	limits := mustCSVLimits(testContext, 10, 128, 256)
+	source := strings.NewReader("ReleaseDate,\" Base_Title \",Description,\" date \",\" tItLe \"\n" +
+		"1/1/24,Series,\"Description, with comma\",11/28/26,Series: Season 1: Pilot\n" +
+		"1/2/24,Second Film,,11/29/26,\n")
+	imported, err := netflix.ParseViewingActivity(context.Background(), source, limits, netflix.AllDates())
+	if err != nil {
+		testContext.Fatalf("map viewing columns: %v", err)
+	}
+	activities := imported.Activities
+	if len(activities) != 2 {
+		testContext.Fatalf("activity count = %d; want 2", len(activities))
+	}
+	if activities[0].RawTitle() != "Series: Season 1: Pilot" || activities[0].RawDate() != "11/28/26" ||
+		activities[1].RawTitle() != "Second Film" || activities[1].RawDate() != "11/29/26" {
+		testContext.Fatalf("columns did not map to original titles and viewing dates: %v", activities)
+	}
+}
+
+func TestViewingActivityCSVAccountsForUnavailableTitles(testContext *testing.T) {
+	limits := mustCSVLimits(testContext, 10, 128, 256)
+	source := strings.NewReader("Title,Date,BaseTitle\n" +
+		",1/2/26,Unknown\n" +
+		"Unknown,1/3/26,Other Title\n" +
+		",1/4/26,Supplied Title\n")
+	imported, err := netflix.ParseViewingActivity(context.Background(), source, limits, netflix.AllDates())
+	if err != nil {
+		testContext.Fatalf("parse source with an unavailable title: %v", err)
+	}
+	if len(imported.Activities) != 2 || imported.ExcludedUntitledRows != 1 {
+		testContext.Fatalf("import counts = %d accepted, %d excluded", len(imported.Activities), imported.ExcludedUntitledRows)
+	}
+	first, second := imported.Activities[0], imported.Activities[1]
+	if first.RawTitle() != "Unknown" || first.SourceRow() != 3 ||
+		second.RawTitle() != "Supplied Title" || second.SourceRow() != 4 {
+		testContext.Fatal("retained titles and original CSV row numbers were not preserved")
+	}
+}
+
+func TestViewingActivityCSVAcceptsBaseTitleColumn(testContext *testing.T) {
+	limits := mustCSVLimits(testContext, 10, 128, 256)
+	source := strings.NewReader("Base Title,Profile,Date\nUnknown,Main,1/2/26\n")
+	imported, err := netflix.ParseViewingActivity(context.Background(), source, limits, netflix.AllDates())
+	if err != nil {
+		testContext.Fatalf("parse BaseTitle column: %v", err)
+	}
+	if len(imported.Activities) != 1 || imported.ExcludedUntitledRows != 0 || imported.Activities[0].RawTitle() != "Unknown" {
+		testContext.Fatal("BaseTitle-only CSV did not preserve its supplied title")
+	}
+}
+
+func TestViewingActivityCSVAcceptsUTF8Signature(testContext *testing.T) {
+	limits := mustCSVLimits(testContext, 10, 128, 256)
+	testCases := []struct {
+		name string
+		csv  string
+	}{
+		{"plain header", "Title,Date\r\nSynthetic Film,11/28/26\r\n"},
+		{"quoted header in reverse order", "\"Date\",\"Title\"\r\n11/28/26,Synthetic Film\r\n"},
+	}
+	for _, testCase := range testCases {
+		testContext.Run(testCase.name, func(testContext *testing.T) {
+			source := strings.NewReader("\uFEFF" + testCase.csv)
+			imported, err := netflix.ParseViewingActivity(context.Background(), source, limits, netflix.AllDates())
+			if err != nil {
+				testContext.Fatalf("parse UTF-8 signed CSV: %v", err)
+			}
+			activities := imported.Activities
+			if len(activities) != 1 || activities[0].RawTitle() != "Synthetic Film" || activities[0].RawDate() != "11/28/26" {
+				testContext.Fatalf("signed CSV did not preserve the activity: %v", activities)
+			}
+		})
 	}
 }
 
@@ -114,29 +193,29 @@ func TestViewingActivityCSVRejectsInvalidBoundaries(testContext *testing.T) {
 			wantCode: netflix.CSVErrorEmpty,
 		},
 		{
-			name:     "extra column",
-			source:   "Title,Date,Profile\nExample,1/2/26,Main\n",
+			name:     "release date is not a viewing date",
+			source:   "Title,ReleaseDate,Profile\nExample,1/2/26,Main\n",
 			maxRows:  10,
 			wantCode: netflix.CSVErrorInvalidHeader,
 			wantRow:  1,
 		},
 		{
-			name:     "duplicate column",
-			source:   "Title,Title\nExample,Example\n",
+			name:     "duplicate normalized title",
+			source:   "Title,\" title \",Date\nExample,Example,1/2/26\n",
 			maxRows:  10,
 			wantCode: netflix.CSVErrorInvalidHeader,
 			wantRow:  1,
 		},
 		{
-			name:     "wrong column case",
-			source:   "title,Date\nExample,1/2/26\n",
+			name:     "duplicate BaseTitle aliases",
+			source:   "BaseTitle,Base Title,Date\nExample,Example,1/2/26\n",
 			maxRows:  10,
 			wantCode: netflix.CSVErrorInvalidHeader,
 			wantRow:  1,
 		},
 		{
 			name:     "short row",
-			source:   "Title,Date\nExample\n",
+			source:   "Title,Date,Profile\nExample,1/2/26\n",
 			maxRows:  10,
 			wantCode: netflix.CSVErrorInvalidRow,
 			wantRow:  2,
@@ -171,10 +250,37 @@ func TestViewingActivityCSVRejectsInvalidBoundaries(testContext *testing.T) {
 		},
 		{
 			name:     "row limit",
-			source:   "Title,Date\nFirst,1/1/26\nSecond,1/2/26\n",
+			source:   "Title,Date,BaseTitle\n,1/1/26,Unknown\nSecond,1/2/26,Second\n",
 			maxRows:  1,
 			wantCode: netflix.CSVErrorLimitExceeded,
 			wantRow:  3,
+		},
+		{
+			name:     "all titles unavailable",
+			source:   "Title,Date,BaseTitle\n,1/2/26,Unknown\n",
+			maxRows:  10,
+			wantCode: netflix.CSVErrorEmpty,
+		},
+		{
+			name:     "invalid date in an untitled row",
+			source:   "Title,Date,BaseTitle\n,13/2/26,Unknown\n",
+			maxRows:  10,
+			wantCode: netflix.CSVErrorInvalidDate,
+			wantRow:  2,
+		},
+		{
+			name:     "oversized ignored column name",
+			source:   "Title,Date," + strings.Repeat("X", 513) + "\nFirst,1/1/26,Ignored\n",
+			maxRows:  10,
+			wantCode: netflix.CSVErrorLimitExceeded,
+			wantRow:  1,
+		},
+		{
+			name:     "oversized ignored field",
+			source:   "Title,Date,Description\nFirst,1/1/26," + strings.Repeat("X", 513) + "\n",
+			maxRows:  10,
+			wantCode: netflix.CSVErrorLimitExceeded,
+			wantRow:  2,
 		},
 	}
 
@@ -185,6 +291,7 @@ func TestViewingActivityCSVRejectsInvalidBoundaries(testContext *testing.T) {
 				context.Background(),
 				strings.NewReader(testCase.source),
 				limits,
+				netflix.AllDates(),
 			)
 			requireCSVError(
 				testContext,
@@ -205,6 +312,7 @@ func TestViewingActivityCSVHonorsCancellation(testContext *testing.T) {
 		canceledContext,
 		strings.NewReader("Title,Date\nExample,1/2/26\n"),
 		limits,
+		netflix.AllDates(),
 	)
 	requireCSVError(testContext, parseError, netflix.CSVErrorCanceled, 0)
 }

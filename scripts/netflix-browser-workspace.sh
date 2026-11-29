@@ -37,8 +37,20 @@ candidate_boundary="$(node "${script_directory}/render-shared-ui-boundary.mjs" "
 scenario="${scenario/async page => \{/async page => \{${candidate_boundary}}"
 printf '%s' "${scenario}" > "${playwright_directory}/scenario.js"
 scenario_output="$(run_playwright run-code --filename "${playwright_directory}/scenario.js")"
-if [[ "${scenario_output}" == *"### Error"* ]]; then
-  printf '%s\n' "${scenario_output}" >&2
+if ! printf '%s' "${scenario_output}" | python3 -c '
+import json
+import re
+import sys
+
+output = sys.stdin.read()
+result = re.search(r"(?ms)^### Result\n(.*?)(?=^### |\Z)", output)
+try:
+    completed = result is not None and json.loads(result.group(1).strip()) == "netflix-browser-contract-complete"
+except (ValueError, TypeError):
+    completed = False
+sys.exit(0 if completed else 1)
+'; then
+  printf '%s\n' "${scenario_output//${session_token}/fixture-session}" >&2
   exit 1
 fi
 

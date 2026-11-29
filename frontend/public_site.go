@@ -150,7 +150,6 @@ type applicationLocalizedCatalog struct {
 	CategoriesLabel string                                 `json:"categories_label"`
 	NoResults       string                                 `json:"no_results"`
 	FormatHelp      string                                 `json:"format_help"`
-	ImportCSV       string                                 `json:"import_csv"`
 	CSVHeader       string                                 `json:"csv_header"`
 	CSVDetails      string                                 `json:"csv_details"`
 	SectionNames    map[string]string                      `json:"section_names"`

@@ -73,7 +73,7 @@ func TestMediaHTTPDashboardAnalysisWithoutPermissionPayload(testContext *testing
 		} `json:"overview"`
 	}
 	decodeResponse(testContext, getResponse(testContext, server.URL+viewingHistoryPath+"?limit=1"), &report)
-	if report.Contract != "viewing-history-report-v2" || report.Overview.Activities != 3 || len(report.Records) != 1 {
+	if report.Contract != "viewing-history-report-v4" || report.Overview.Activities != 3 || len(report.Records) != 1 {
 		testContext.Fatalf("complete dashboard contract: %+v", report)
 	}
 	if len(report.Overview.MediaTypes) != 1 || report.Overview.MediaTypes[0].Label != "movie" || report.Overview.MediaTypes[0].Count != 3 {

@@ -27,13 +27,14 @@ selection in their full export guides.
 | Password Merger | `/tools/password-merger/` | No | No |
 | Credits | `#credits` | No | No |
 | Provider application | `#app/{provider}` | Shared TAuth session | Yes |
-| Shared viewing history | `#app/viewing-history` | Shared TAuth session | Yes |
+| Viewing history analysis | `#app/viewing-history` | Shared TAuth session | Yes |
 
 The [Password Merger contract](docs/password-merger.md) defines local CSV import, conflict selection, and export.
 This browser tool operates without an account and keeps credentials out of application servers.
 
-The [shared viewing history contract](docs/streaming-history-contract.md) defines combined Netflix, Prime Video, and Crunchyroll reports and CSV export.
+The [shared viewing history contract](docs/streaming-history-contract.md) defines platform-specific imports and combined Netflix, Prime Video, Crunchyroll, and YouTube reports and CSV export.
 Each service retains its source records, counting units, and date precision.
+Recognized source fields map automatically. Unfamiliar CSV columns or JSON fields open the same review on all four import pages.
 F023 implementation requires local acceptance before publication.
 
 There is no `#provider/{provider}` compatibility route and no end-user
@@ -51,8 +52,8 @@ inventory, evidence model, indexing rules, and publication boundary.
 
 | Platform | Surface Type | Primary Input / Scope | Capabilities & Status |
 | --- | --- | --- | --- |
-| **Netflix** | Interactive Workspace & Guide | Viewing activity CSV (`Title`, `Date`) | **Shared Workspace (`#app/viewing-history`) & Guide (`#guide/netflix`)** — Automatic CSV import and title analysis, six charts, shared filters, history, CSV export, and provider deletion. |
-| **Crunchyroll** | Format Help & Shared Workspace | [Captured profile-history CSV](docs/crunchyroll-provider-plan.md) | **CSV Format (`#guide/crunchyroll`) & Import (`#app/viewing-history?import=crunchyroll`)** — CSV import, history and source status, shared filters, CSV export, and provider deletion. |
+| **Netflix** | Import with instructions | Viewing activity CSV | **Import (`#app/viewing-history?import=netflix`)** — Viewing dates and episode titles feed the shared dashboard. |
+| **Crunchyroll** | Import with format help | [Captured profile-history CSV](docs/crunchyroll-provider-plan.md) | **Import (`#app/viewing-history?import=crunchyroll`)** — The CSV format and picker sit on one page. The dashboard preserves source status and groups episodes by series. |
 | **OpenAI** | Interactive Workspace & Guide | ChatGPT Data Export ZIP (`conversations.json`) | **Live Guide (`#guide/openai`) & Workspace in Progress (`#app/openai`)** — Step-by-step export guide live; user-owned archive ingest, indexing, and hybrid semantic search engine contract in active development. |
 | **Facebook** | Visual Export Guide | Meta Accounts Center Information Archive | **Live Guide (`#guide/facebook`)** — Product-specific visual export walkthrough, Accounts Center navigation, file format/media options, and first-party help links. |
 | **Instagram** | Visual Export Guide | Meta Accounts Center Information Archive | **Live Guide (`#guide/instagram`)** — Product-specific visual export walkthrough, Accounts Center download steps, data type selection, and first-party help links. |
@@ -61,10 +62,10 @@ inventory, evidence model, indexing rules, and publication boundary.
 | **LinkedIn** | Visual Export Guide | LinkedIn Data Privacy Archive | **Live Guide (`#guide/linkedin`)** — Visual export guide for requesting account data archives (messages, connections, profile, activity) from Data Privacy settings. |
 | **TikTok** | Visual Export Guide | TikTok Request Data Archive | **Live Guide (`#guide/tiktok`)** — Visual export guide for requesting and downloading personal account archives (profile, activity, comments, history) in TXT/JSON. |
 | **X (Twitter)** | Visual Export Guide | Download Your Archive (ZIP) | **Live Guide (`#guide/x`)** — Visual export guide for requesting X account archive, password verification, and downloading personal ZIP data. |
-| **YouTube** | Visual Export Guide | Google Takeout YouTube Archive | **Live Guide (`#guide/youtube`)** — Visual export guide for selecting YouTube & YouTube Music data, configuring delivery options, and downloading Takeout archives. |
+| **YouTube** | Import with instructions | Google Takeout ZIP containing `watch-history.json` or `search-history.json` | **Import (`#app/viewing-history?import=youtube`)** — The guide covers the History JSON setting. The dashboard includes watches in viewing counts and shows searches in History and CSV export. |
 | **Google** | Visual Export Guide | Google Takeout Multi-Service Archive | **Live Guide (`#guide/google`)** — Visual export guide for configuring Google Takeout multi-service exports, export frequencies, file sizes, and destination options. |
 | **Google Authenticator** | Browser Conversion Tool | Google Authenticator export QR screenshots | **Live Tool (`/tools/google-authenticator/`)** — Simulated walkthrough and local browser conversion from export QR screenshots to setup keys for Apple Passwords. |
-| **Amazon** | Shared Workspace & Guide | Order History Reports & Personal Data Archive | **Shared Workspace (`#app/viewing-history`) & Guide (`#guide/amazon`)** — Automatic Prime Video import and title analysis, six charts, shared filters, history, CSV export, and provider deletion. Order and Kindle export guides remain available. |
+| **Amazon** | Prime Video import and export guides | Order History Reports & Personal Data Archive | **Prime Video import (`#app/viewing-history?import=prime-video`)** — Request instructions and a ZIP picker feed the shared dashboard. The Amazon guide covers order and Kindle exports. |
 | **Passwords** | Password merger and export/import manual | Passwords CSV (`name`, `url`, `username`, `password`, `note`) | The catalog opens `/tools/password-merger/`. Export/import instructions stay in `/resources/apple-passwords-export/`. |
 
 ## Authentication boundary
@@ -137,7 +138,17 @@ values.
 DOWNLOAD_YOUR_DATA_TMDB_READ_TOKEN
 DOWNLOAD_YOUR_DATA_INFERENCE_BASE_URL
 DOWNLOAD_YOUR_DATA_INFERENCE_BOUNDARY
+DOWNLOAD_YOUR_DATA_LLM_PROXY_URL
+DOWNLOAD_YOUR_DATA_LLM_PROXY_TENANT_KEY
+DOWNLOAD_YOUR_DATA_LLM_PROXY_JEV_MODEL
+DOWNLOAD_YOUR_DATA_LLM_PROXY_REQUEST_TIMEOUT_SECONDS
 ```
+
+Set all four `DOWNLOAD_YOUR_DATA_LLM_PROXY_*` values to enable Jev suggestions
+in the shared import review. Use the server-side key for the Download Your Data
+LLM Proxy tenant with its TypeSafe connection. When a user requests a suggestion,
+Jev receives target-field instructions, source field names, and aggregate type counts.
+The staged viewing rows stay in the workspace. The user confirms every dataset mapping before import.
 
 The public, API, and TAuth URLs use the same local origin. The application
 listen address and Docker-only application upstream must reach the same server.

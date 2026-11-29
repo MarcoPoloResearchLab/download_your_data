@@ -54,11 +54,14 @@ type LocalDate struct {
 	day   int
 }
 
-// ParseLocalDate validates the current Netflix M/D/YY viewing-date contract.
+// ParseLocalDate validates M/D/YY and YYYY-MM-DD viewing dates.
 func ParseLocalDate(rawDate string) (LocalDate, error) {
+	if isISOViewingDate(rawDate) {
+		return ParseISODate(rawDate)
+	}
 	if !viewingDatePattern.MatchString(rawDate) {
 		return LocalDate{}, fmt.Errorf(
-			"%w: expected M/D/YY",
+			"%w: expected M/D/YY or YYYY-MM-DD",
 			ErrInvalidViewingDate,
 		)
 	}
@@ -75,6 +78,10 @@ func ParseLocalDate(rawDate string) (LocalDate, error) {
 		month: parsedDate.Month(),
 		day:   parsedDate.Day(),
 	}, nil
+}
+
+func isISOViewingDate(value string) bool {
+	return len(value) == len(time.DateOnly) && value[4] == '-' && value[7] == '-'
 }
 
 // ParseISODate validates an API-facing YYYY-MM-DD local calendar date.
@@ -190,14 +197,24 @@ func newTitleIdentity(rawTitle string) TitleIdentity {
 // ViewingActivity is one validated row from Netflix's per-profile Viewing
 // activity CSV.
 type ViewingActivity struct {
-	rawTitle string
-	rawDate  string
-	date     LocalDate
-	identity TitleIdentity
+	rawTitle  string
+	rawDate   string
+	date      LocalDate
+	identity  TitleIdentity
+	sourceRow int
 }
 
 // NewViewingActivity validates and constructs one viewing-activity row.
 func NewViewingActivity(rawTitle string, rawDate string) (ViewingActivity, error) {
+	return NewViewingActivityAtRow(rawTitle, rawDate, 0)
+}
+
+// NewViewingActivityAtRow retains the CSV record number. Zero means the caller
+// did not supply a source position.
+func NewViewingActivityAtRow(rawTitle string, rawDate string, sourceRow int) (ViewingActivity, error) {
+	if sourceRow < 0 || sourceRow == 1 {
+		return ViewingActivity{}, fmt.Errorf("%w: invalid source row", ErrInvalidActivityRecord)
+	}
 	if textError := validateSingleLine(rawTitle, "title", false); textError != nil {
 		return ViewingActivity{}, fmt.Errorf("%w: %v", ErrInvalidViewingTitle, textError)
 	}
@@ -206,11 +223,17 @@ func NewViewingActivity(rawTitle string, rawDate string) (ViewingActivity, error
 		return ViewingActivity{}, dateError
 	}
 	return ViewingActivity{
-		rawTitle: rawTitle,
-		rawDate:  rawDate,
-		date:     viewingDate,
-		identity: newTitleIdentity(rawTitle),
+		rawTitle:  rawTitle,
+		rawDate:   rawDate,
+		date:      viewingDate,
+		identity:  newTitleIdentity(rawTitle),
+		sourceRow: sourceRow,
 	}, nil
+}
+
+// SourceRow returns the source CSV record number, including its header row.
+func (activity ViewingActivity) SourceRow() int {
+	return activity.sourceRow
 }
 
 // RawTitle returns the exact accepted CSV title.

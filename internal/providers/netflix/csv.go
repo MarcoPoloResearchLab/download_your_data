@@ -9,53 +9,50 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
 )
 
 const (
-	viewingTitleColumn = "Title"
-	viewingDateColumn  = "Date"
+	viewingTitleColumn   = "Title"
+	viewingDateColumn    = "Date"
+	unavailableBaseTitle = "Unknown"
 )
 
-var (
-	viewingActivityHeader = []string{
-		viewingTitleColumn,
-		viewingDateColumn,
-	}
-	enrichedActivityHeader = []string{
-		viewingTitleColumn,
-		viewingDateColumn,
-		"DerivedTitle",
-		"TitleIdentity",
-		"TitleIdentityVersion",
-		"MatchStatus",
-		"MatcherIdentity",
-		"MatchMediaType",
-		"MatchTMDBID",
-		"MatchNormalizedQuery",
-		"MatchBestCandidateTitle",
-		"MatchBestScore",
-		"MatchRunnerUpScore",
-		"MatchMargin",
-		"MatchExactCandidateCount",
-		"MatchCandidatesConsidered",
-		"MatchReason",
-		"MediaType",
-		"Genres",
-		"ReleaseDate",
-		"RuntimeMinutes",
-		"OriginalLanguage",
-		"VoteAverage",
-		"VoteCount",
-		"OriginCountries",
-		"Seasons",
-		"Episodes",
-		"TMDBID",
-		"MatchedTitle",
-		"Description",
-		"imdb_id",
-		"imdb_id_source",
-	}
-)
+var enrichedActivityHeader = []string{
+	viewingTitleColumn,
+	viewingDateColumn,
+	"DerivedTitle",
+	"TitleIdentity",
+	"TitleIdentityVersion",
+	"MatchStatus",
+	"MatcherIdentity",
+	"MatchMediaType",
+	"MatchTMDBID",
+	"MatchNormalizedQuery",
+	"MatchBestCandidateTitle",
+	"MatchBestScore",
+	"MatchRunnerUpScore",
+	"MatchMargin",
+	"MatchExactCandidateCount",
+	"MatchCandidatesConsidered",
+	"MatchReason",
+	"MediaType",
+	"Genres",
+	"ReleaseDate",
+	"RuntimeMinutes",
+	"OriginalLanguage",
+	"VoteAverage",
+	"VoteCount",
+	"OriginCountries",
+	"Seasons",
+	"Episodes",
+	"TMDBID",
+	"MatchedTitle",
+	"Description",
+	"imdb_id",
+	"imdb_id_source",
+}
 
 // CSVErrorCode is a closed machine-readable CSV boundary failure.
 type CSVErrorCode string
@@ -164,49 +161,83 @@ func (limits CSVLimits) valid() bool {
 		limits.maxFieldBytes >= limits.maxTitleBytes
 }
 
-// ParseViewingActivity parses the current per-profile Netflix Viewing
-// activity CSV contract.
+// ViewingActivityImport contains the accepted activity and the count of rows
+// that explicitly report an unavailable title.
+type ViewingActivityImport struct {
+	Activities           []ViewingActivity
+	ExcludedUntitledRows int
+}
+
+// ParseViewingActivity maps the named columns of a Netflix viewing activity CSV.
 func ParseViewingActivity(
 	ctx context.Context,
 	source io.Reader,
 	limits CSVLimits,
-) ([]ViewingActivity, error) {
+	viewingDates DateRange,
+) (ViewingActivityImport, error) {
+	return parseViewingActivity(ctx, source, limits, viewingDates, nil)
+}
+
+// ParseMappedViewingActivity validates the full CSV using its confirmed fields.
+func ParseMappedViewingActivity(
+	ctx context.Context,
+	source io.Reader,
+	limits CSVLimits,
+	viewingDates DateRange,
+	mapping columnmapping.Confirmed,
+) (ViewingActivityImport, error) {
+	return parseViewingActivity(ctx, source, limits, viewingDates, &mapping)
+}
+
+func parseViewingActivity(
+	ctx context.Context,
+	source io.Reader,
+	limits CSVLimits,
+	viewingDates DateRange,
+	mapping *columnmapping.Confirmed,
+) (ViewingActivityImport, error) {
 	if source == nil {
-		return nil, newCSVError(
+		return ViewingActivityImport{}, newCSVError(
 			CSVErrorInvalidCSV,
 			0,
 			errors.New("source reader is required"),
 		)
 	}
 	if !limits.valid() {
-		return nil, newCSVError(
+		return ViewingActivityImport{}, newCSVError(
 			CSVErrorLimitExceeded,
 			0,
 			errors.New("validated CSV limits are required"),
 		)
 	}
+	if !viewingDates.valid() {
+		return ViewingActivityImport{}, newCSVError(CSVErrorInvalidDate, 0, ErrInvalidDateRange)
+	}
 	if cancellationError := contextError(ctx); cancellationError != nil {
-		return nil, cancellationError
+		return ViewingActivityImport{}, cancellationError
 	}
 
-	csvReader := newCSVReader(source)
-	header, headerError := csvReader.Read()
-	if errors.Is(headerError, io.EOF) {
-		return nil, newCSVError(CSVErrorEmpty, 0, errors.New("file is empty"))
-	}
+	csvReader, header, headerError := openViewingCSV(source)
 	if headerError != nil {
-		return nil, newCSVError(CSVErrorInvalidCSV, 1, headerError)
+		return ViewingActivityImport{}, headerError
 	}
-	columnIndexes, schemaError := validateViewingHeader(header)
+	var columns viewingActivityColumns
+	var schemaError error
+	if mapping != nil {
+		columns, schemaError = mappedViewingColumns(header, *mapping)
+	} else {
+		columns, schemaError = mapViewingActivityColumns(header, limits.maxFieldBytes)
+	}
 	if schemaError != nil {
-		return nil, schemaError
+		return ViewingActivityImport{}, schemaError
 	}
 
-	activities := make([]ViewingActivity, 0)
+	columnCount := len(header)
+	result := ViewingActivityImport{}
 	rowNumber := 1
 	for {
 		if cancellationError := contextError(ctx); cancellationError != nil {
-			return nil, cancellationError
+			return ViewingActivityImport{}, cancellationError
 		}
 		row, readError := csvReader.Read()
 		rowNumber++
@@ -214,57 +245,74 @@ func ParseViewingActivity(
 			break
 		}
 		if readError != nil {
-			return nil, newCSVError(CSVErrorInvalidCSV, rowNumber, readError)
+			return ViewingActivityImport{}, newCSVError(CSVErrorInvalidCSV, rowNumber, readError)
 		}
-		if len(row) != len(viewingActivityHeader) {
-			return nil, newCSVError(
+		if len(row) != columnCount {
+			return ViewingActivityImport{}, newCSVError(
 				CSVErrorInvalidRow,
 				rowNumber,
-				fmt.Errorf(
-					"expected %d fields, received %d",
-					len(viewingActivityHeader),
-					len(row),
-				),
+				fmt.Errorf("expected %d fields, received %d", columnCount, len(row)),
 			)
 		}
-		if len(activities) == limits.maxRows {
-			return nil, newCSVError(
+		if rowNumber-1 > limits.maxRows {
+			return ViewingActivityImport{}, newCSVError(
 				CSVErrorLimitExceeded,
 				rowNumber,
 				fmt.Errorf("row limit %d exceeded", limits.maxRows),
 			)
 		}
-		rawTitle := row[columnIndexes[viewingTitleColumn]]
-		rawDate := row[columnIndexes[viewingDateColumn]]
-		if len(rawTitle) > limits.maxTitleBytes {
-			return nil, newCSVError(
-				CSVErrorLimitExceeded,
-				rowNumber,
-				fmt.Errorf("title exceeds %d bytes", limits.maxTitleBytes),
-			)
-		}
-		if len(rawDate) > limits.maxFieldBytes {
-			return nil, newCSVError(
-				CSVErrorLimitExceeded,
-				rowNumber,
-				fmt.Errorf("date exceeds %d bytes", limits.maxFieldBytes),
-			)
+		for fieldIndex, field := range row {
+			fieldLimit := limits.maxFieldBytes
+			if fieldIndex == columns.title || fieldIndex == columns.baseTitle {
+				fieldLimit = limits.maxTitleBytes
+			}
+			if len(field) > fieldLimit {
+				return ViewingActivityImport{}, newCSVError(
+					CSVErrorLimitExceeded,
+					rowNumber,
+					fmt.Errorf("field %d exceeds %d bytes", fieldIndex+1, fieldLimit),
+				)
+			}
 		}
 
-		activity, activityError := NewViewingActivity(rawTitle, rawDate)
-		if activityError != nil {
-			return nil, classifyActivityError(rowNumber, activityError)
+		rawDate := row[columns.date]
+		rawTitle := viewingColumnValue(row, columns.title)
+		baseTitle := viewingColumnValue(row, columns.baseTitle)
+		untitled := columns.title >= 0 && rawTitle == "" && baseTitle == unavailableBaseTitle
+		if rawTitle == "" {
+			rawTitle = baseTitle
 		}
-		activities = append(activities, activity)
+
+		var activity ViewingActivity
+		var date LocalDate
+		var activityError error
+		if untitled {
+			date, activityError = ParseLocalDate(rawDate)
+		} else {
+			// CSV fields share their record's backing string, including ignored columns.
+			activity, activityError = NewViewingActivityAtRow(strings.Clone(rawTitle), strings.Clone(rawDate), rowNumber)
+			date = activity.Date()
+		}
+		if activityError != nil {
+			return ViewingActivityImport{}, classifyActivityError(rowNumber, activityError)
+		}
+		if !viewingDates.includes(date) {
+			return ViewingActivityImport{}, newCSVError(CSVErrorInvalidDate, rowNumber, errors.New("viewing date is outside the current product range"))
+		}
+		if untitled {
+			result.ExcludedUntitledRows++
+			continue
+		}
+		result.Activities = append(result.Activities, activity)
 	}
-	if len(activities) == 0 {
-		return nil, newCSVError(
+	if len(result.Activities) == 0 {
+		return ViewingActivityImport{}, newCSVError(
 			CSVErrorEmpty,
 			0,
 			errors.New("file contains no viewing activity rows"),
 		)
 	}
-	return activities, nil
+	return result, nil
 }
 
 // WriteEnrichedActivity writes the current target-owned enriched CSV shape.
@@ -429,44 +477,52 @@ func newCSVReader(source io.Reader) *csv.Reader {
 	return csvReader
 }
 
-func validateViewingHeader(header []string) (map[string]int, error) {
-	if len(header) != len(viewingActivityHeader) {
-		return nil, newCSVError(
-			CSVErrorInvalidHeader,
-			1,
-			fmt.Errorf(
-				"expected exactly %d columns, received %d",
-				len(viewingActivityHeader),
-				len(header),
-			),
-		)
+func openViewingCSV(source io.Reader) (*csv.Reader, []string, error) {
+	if source == nil {
+		return nil, nil, newCSVError(CSVErrorInvalidCSV, 0, errors.New("source reader is required"))
 	}
-	columnIndexes := make(map[string]int, len(header))
+	reader, header, err := columnmapping.OpenCSV(source)
+	if errors.Is(err, io.EOF) {
+		return nil, nil, newCSVError(CSVErrorEmpty, 0, errors.New("file is empty"))
+	}
+	if err != nil {
+		return nil, nil, newCSVError(CSVErrorInvalidCSV, 1, err)
+	}
+	return reader, header, nil
+}
+
+type viewingActivityColumns struct {
+	title     int
+	baseTitle int
+	date      int
+}
+
+func mapViewingActivityColumns(header []string, maxFieldBytes int) (viewingActivityColumns, error) {
 	for columnIndex, columnName := range header {
-		if columnName != viewingTitleColumn && columnName != viewingDateColumn {
-			return nil, newCSVError(
-				CSVErrorInvalidHeader,
+		if len(columnName) > maxFieldBytes {
+			return viewingActivityColumns{}, newCSVError(
+				CSVErrorLimitExceeded,
 				1,
-				fmt.Errorf("unexpected column at position %d", columnIndex+1),
+				fmt.Errorf("column %d name exceeds %d bytes", columnIndex+1, maxFieldBytes),
 			)
 		}
-		if _, duplicate := columnIndexes[columnName]; duplicate {
-			return nil, newCSVError(
-				CSVErrorInvalidHeader,
-				1,
-				fmt.Errorf("duplicate %s column", columnName),
-			)
-		}
-		columnIndexes[columnName] = columnIndex
 	}
-	if len(columnIndexes) != len(viewingActivityHeader) {
-		return nil, newCSVError(
+	selection, matched := viewingActivitySchema.Match(header)
+	if !matched {
+		return viewingActivityColumns{}, newCSVError(
 			CSVErrorInvalidHeader,
 			1,
-			errors.New("title and date columns are required"),
+			errors.New("the CSV requires unique Date and Title or BaseTitle columns"),
 		)
 	}
-	return columnIndexes, nil
+	return viewingColumns(selection), nil
+}
+
+func viewingColumnValue(row []string, columnIndex int) string {
+	if columnIndex < 0 {
+		return ""
+	}
+	return row[columnIndex]
 }
 
 func enrichedRow(record ActivityRecord) []string {

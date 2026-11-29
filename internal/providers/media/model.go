@@ -18,6 +18,7 @@ const (
 	Netflix     Provider = "netflix"
 	PrimeVideo  Provider = "prime-video"
 	Crunchyroll Provider = "crunchyroll"
+	YouTube     Provider = "youtube"
 )
 
 // Crunchyroll history captures supply these item formats.
@@ -115,6 +116,10 @@ func NewRecord(value Activity) (Record, error) {
 	switch value.Provider {
 	case Netflix, Crunchyroll:
 		if value.Kind != ActivityEntry || value.DatePrecision != CalendarDate || value.RecordedSeconds != nil {
+			return Record{}, errors.New("media.invalid_source_contract")
+		}
+	case YouTube:
+		if (value.Kind != ActivityEntry && value.Kind != Search) || value.DatePrecision != Timestamp || value.RecordedSeconds != nil || value.Metadata != nil || value.SeriesTitle != "" || value.EpisodeTitle != "" || value.SeasonNumber != 0 {
 			return Record{}, errors.New("media.invalid_source_contract")
 		}
 	case PrimeVideo:

@@ -1,6 +1,6 @@
 // @ts-check
 
-import {CRUNCHYROLL_IMPORT_HASH, CRUNCHYROLL_PROVIDER, VIEWING_HISTORY_ROUTE} from './routing.js';
+import {MEDIA_IMPORT_PROVIDERS, VIEWING_HISTORY_ROUTE, mediaImportHash} from './routing.js';
 
 const SECTION_ORDER = [
   'viewing-history',
@@ -11,13 +11,13 @@ const SECTION_ORDER = [
 ];
 const COPY_KEYS = [
   'heading', 'search_label', 'categories_label', 'no_results',
-  'format_help', 'import_csv', 'csv_header', 'csv_details'
+  'format_help', 'csv_header', 'csv_details'
 ];
 
 export const CATALOG_ACTION_HASHES = Object.freeze({
   [VIEWING_HISTORY_ROUTE]: `#app/${VIEWING_HISTORY_ROUTE}`,
   openai: '#app/openai',
-  'crunchyroll-import': CRUNCHYROLL_IMPORT_HASH
+  ...Object.fromEntries(MEDIA_IMPORT_PROVIDERS.map((provider) => [`${provider}-import`, mediaImportHash(provider)]))
 });
 
 function isSlug(value) {
@@ -37,11 +37,9 @@ function hasExactKeys(record, keys) {
 }
 
 function entryAction(entry) {
-  if (entry.provider === CRUNCHYROLL_PROVIDER) return 'crunchyroll-import';
   if (entry.provider === 'openai') return 'openai';
-  if (entry.provider === 'netflix' || (entry.provider === 'amazon' && entry.topic?.id === 'prime-video')) {
-    return VIEWING_HISTORY_ROUTE;
-  }
+  if (entry.provider === 'amazon' && entry.topic?.id === 'prime-video') return 'prime-video-import';
+  if (MEDIA_IMPORT_PROVIDERS.includes(entry.provider)) return `${entry.provider}-import`;
   return undefined;
 }
 

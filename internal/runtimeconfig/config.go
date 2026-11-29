@@ -37,6 +37,7 @@ const (
 	ErrorInvalidInferenceURL      ErrorCode = "invalid_inference_url"
 	ErrorInvalidInferenceBoundary ErrorCode = "invalid_inference_boundary"
 	ErrorInvalidTMDBToken         ErrorCode = "invalid_tmdb_token"
+	ErrorInvalidLLMProxy          ErrorCode = "invalid_llm_proxy"
 	ErrorCSRFEntropyUnavailable   ErrorCode = "csrf_entropy_unavailable"
 	ErrorInvalidAuthentication    ErrorCode = "invalid_authentication"
 	ErrorUnknownRuntimeConfig     ErrorCode = "invalid_runtime_configuration"
@@ -68,14 +69,16 @@ const (
 
 // Config is the complete validated process configuration.
 type Config struct {
-	listenAddress     string
-	dataRoot          privatepath.Root
-	inferenceBaseURL  inference.BaseURL
-	inferenceBoundary InferenceBoundary
-	tmdbReadToken     tmdb.ReadToken
-	tmdbConfigured    bool
-	csrfToken         string
-	authentication    Authentication
+	listenAddress      string
+	dataRoot           privatepath.Root
+	inferenceBaseURL   inference.BaseURL
+	inferenceBoundary  InferenceBoundary
+	tmdbReadToken      tmdb.ReadToken
+	tmdbConfigured     bool
+	csrfToken          string
+	authentication     Authentication
+	llmProxy           LLMProxyConfig
+	llmProxyConfigured bool
 }
 
 // Load validates environment-backed configuration and creates the private data root.
@@ -135,6 +138,11 @@ func Load(
 		return Config{}, newConfigurationError(ErrorInvalidTMDBToken, tmdbTokenError)
 	}
 
+	llmProxy, llmProxyConfigured, llmProxyError := loadLLMProxy(lookupEnvironment)
+	if llmProxyError != nil {
+		return Config{}, newConfigurationError(ErrorInvalidLLMProxy, llmProxyError)
+	}
+
 	csrfEntropy := make([]byte, csrfEntropyBytes)
 	if _, entropyError := io.ReadFull(entropy, csrfEntropy); entropyError != nil {
 		return Config{}, newConfigurationError(
@@ -152,14 +160,16 @@ func Load(
 		)
 	}
 	return Config{
-		listenAddress:     listenAddress,
-		dataRoot:          dataRoot,
-		inferenceBaseURL:  inferenceBaseURL,
-		inferenceBoundary: inferenceBoundary,
-		tmdbReadToken:     tmdbReadToken,
-		tmdbConfigured:    tmdbConfigured,
-		csrfToken:         hex.EncodeToString(tokenHash[:]),
-		authentication:    authenticationConfig,
+		listenAddress:      listenAddress,
+		dataRoot:           dataRoot,
+		inferenceBaseURL:   inferenceBaseURL,
+		inferenceBoundary:  inferenceBoundary,
+		tmdbReadToken:      tmdbReadToken,
+		tmdbConfigured:     tmdbConfigured,
+		csrfToken:          hex.EncodeToString(tokenHash[:]),
+		authentication:     authenticationConfig,
+		llmProxy:           llmProxy,
+		llmProxyConfigured: llmProxyConfigured,
 	}, nil
 }
 

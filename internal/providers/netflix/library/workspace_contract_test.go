@@ -226,7 +226,7 @@ func TestFailedReplacementNeverDisplacesActiveOrRetainsSource(
 	if _, uploadError := workspace.UploadViewingActivity(
 		context.Background(),
 		failed.ID,
-		strings.NewReader("Title,Wrong\nPrivate Title,1/1/26\n"),
+		strings.NewReader("Title\nPrivate Title\n"),
 	); uploadError != nil {
 		testContext.Fatalf("stage invalid replacement: %v", uploadError)
 	}

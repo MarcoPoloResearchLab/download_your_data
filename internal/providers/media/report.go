@@ -19,6 +19,11 @@ import (
 const DefaultPageSize = 100
 const MaxPageSize = 200
 
+// ReportContract identifies the shared report schema and collection semantics.
+const ReportContract = "viewing-history-report-v4"
+
+const historyTitleCollection = "history-titles"
+
 // Filter is validated at the HTTP boundary and shared by report and export.
 type Filter struct {
 	Provider    string `json:"provider"`
@@ -48,7 +53,7 @@ func NewFilter(provider, timezone, start, end, title, kind, matchStatus, titleID
 		matchStatus = "all"
 	}
 	switch provider {
-	case "all", string(Netflix), string(PrimeVideo), string(Crunchyroll):
+	case "all", string(Netflix), string(PrimeVideo), string(Crunchyroll), string(YouTube):
 	default:
 		return Filter{}, errors.New("media.invalid_filter")
 	}
@@ -89,7 +94,7 @@ func NewFilter(provider, timezone, start, end, title, kind, matchStatus, titleID
 	return Filter{MediaType: mediaType, Provider: provider, Timezone: timezone, StartDate: start, EndDate: end, Title: title, Kind: kind, MatchStatus: matchStatus, TitleID: titleID, location: location}, nil
 }
 
-var titleIDPattern = regexp.MustCompile(`^(tmdb:(movie|series):[1-9][0-9]{0,18}|(netflix|prime-video|crunchyroll):[a-f0-9]{64})$`)
+var titleIDPattern = regexp.MustCompile(`^(tmdb:(movie|series):[1-9][0-9]{0,18}|(netflix|prime-video|crunchyroll|youtube):[a-f0-9]{64})$`)
 
 // IncludesProvider reports whether the provider belongs to the filtered report.
 func (filter Filter) IncludesProvider(provider Provider) bool {
@@ -125,13 +130,14 @@ type PeriodCount struct {
 	Count  int    `json:"count"`
 }
 
-// Title groups only accepted identities across services.
+// Title groups records by source identity or an accepted cross-service identity.
 type Title struct {
 	ID          string     `json:"id"`
 	Title       string     `json:"title"`
 	MediaType   string     `json:"media_type"`
 	MatchStatus string     `json:"match_status"`
 	Activities  int        `json:"activities"`
+	LatestDate  string     `json:"latest_date"`
 	Providers   []Provider `json:"providers"`
 	Metadata    *Metadata  `json:"metadata,omitempty"`
 }
@@ -264,15 +270,15 @@ func Build(records []Record, filter Filter, cursor string, titleCursor string, l
 	if err != nil {
 		return Report{}, err
 	}
-	groups := titles(filtered)
-	titleOffset, err := pageOffset(titleCursor, revision, filterIdentity, "titles", len(groups))
+	groups := groupTitles(filtered, nil)
+	titleOffset, err := pageOffset(titleCursor, revision, filterIdentity, historyTitleCollection, len(groups))
 	if err != nil {
 		return Report{}, err
 	}
 	titleEnd := min(titleOffset+limit, len(groups))
-	report := Report{Contract: "viewing-history-report-v2", Filter: filter, Overview: aggregate(filtered), Sources: sourceSummaries(records, filter), Titles: groups[titleOffset:titleEnd], Records: []Activity{}, Revision: revision}
+	report := Report{Contract: ReportContract, Filter: filter, Overview: aggregate(filtered), Sources: sourceSummaries(records, filter), Titles: groups[titleOffset:titleEnd], Records: []Activity{}, Revision: revision}
 	if titleEnd < len(groups) {
-		report.NextTitlesCursor = nextPageCursor(revision, filterIdentity, "titles", titleEnd)
+		report.NextTitlesCursor = nextPageCursor(revision, filterIdentity, historyTitleCollection, titleEnd)
 	}
 	end := min(offset+limit, len(filtered))
 	for _, record := range filtered[offset:end] {
@@ -325,42 +331,40 @@ func identity(value Activity) string {
 	}
 	return string(value.Provider) + ":" + value.TitleIdentity
 }
-func titles(records []Record) []Title {
-	groups := make(map[string]*Title)
+
+// groupTitles retains the record order, so the most recent included entry leads each group.
+func groupTitles(records []Record, include func(Record) bool) []Title {
+	positions := make(map[string]int)
+	groups := []Title{}
 	for _, record := range records {
-		if !record.IsConsumption() {
+		if include != nil && !include(record) {
 			continue
 		}
 		value := record.value
-		if value.TitleStatus == "unavailable" {
-			continue
-		}
 		key := identity(value)
-		group, ok := groups[key]
+		position, ok := positions[key]
 		if !ok {
-			group = &Title{ID: key, Title: value.SearchTitle, MediaType: mediaType(value), MatchStatus: value.MatchStatus, Providers: []Provider{}, Metadata: record.Snapshot().Metadata}
-			if value.Metadata != nil {
-				group.Title = value.Metadata.Title
+			group := Title{
+				ID: key, Title: value.SearchTitle, MediaType: mediaType(value), MatchStatus: value.MatchStatus,
+				LatestDate: value.Date, Metadata: record.Snapshot().Metadata,
 			}
-			groups[key] = group
+			if group.Metadata != nil {
+				group.Title = group.Metadata.Title
+			}
+			position = len(groups)
+			positions[key] = position
+			groups = append(groups, group)
 		}
+		group := &groups[position]
 		group.Activities++
 		if !slices.Contains(group.Providers, value.Provider) {
 			group.Providers = append(group.Providers, value.Provider)
 		}
 	}
-	result := []Title{}
 	for _, group := range groups {
 		slices.Sort(group.Providers)
-		result = append(result, *group)
 	}
-	slices.SortFunc(result, func(left, right Title) int {
-		if left.Activities != right.Activities {
-			return right.Activities - left.Activities
-		}
-		return strings.Compare(left.ID, right.ID)
-	})
-	return result
+	return groups
 }
 func aggregate(records []Record) Overview {
 	result := Overview{MediaTypes: []Count{}, MonthlyMedia: []PeriodCount{}, GenresByWeekday: []PeriodCount{}, GenresByYear: []PeriodCount{}, OriginalLanguages: []Count{}, SourceRecordCount: len(records), Services: []Service{}, Months: []Month{}, MatchCoverage: []Count{}, Exclusions: []Count{}, Weekdays: []Count{}, TopTitles: []Title{}, Genres: []Count{}, Devices: []Count{}, AudioLanguages: []Count{}, SubtitleLanguages: []Count{}}
@@ -464,7 +468,15 @@ func aggregate(records []Record) Overview {
 			subtitles[value.SubtitleLanguage]++
 		}
 	}
-	groups := titles(records)
+	groups := groupTitles(records, func(record Record) bool {
+		return record.IsConsumption() && record.value.TitleStatus == "present"
+	})
+	slices.SortFunc(groups, func(left, right Title) int {
+		if left.Activities != right.Activities {
+			return right.Activities - left.Activities
+		}
+		return strings.Compare(left.ID, right.ID)
+	})
 	result.EpisodeCount = len(episodes)
 	result.UniqueTitleCount = len(groups)
 	for _, title := range groups {
@@ -522,6 +534,9 @@ func mediaType(value Activity) string {
 func countingUnit(value Activity) string {
 	if value.Provider == Crunchyroll {
 		return "history entries"
+	}
+	if value.Provider == YouTube && value.Kind == ActivityEntry {
+		return "watch history entries"
 	}
 	switch value.Kind {
 	case ActivityEntry:
@@ -596,7 +611,7 @@ func ExportCSV(writer io.Writer, records []Record, filter Filter) error {
 	for _, record := range FilterRecords(records, filter) {
 		value := record.value
 		seconds, tmdbID, exportMediaType, runtime, imdbID, season := "", "", "", "", "", ""
-		if value.Provider == Crunchyroll || value.Metadata != nil {
+		if value.Provider == Crunchyroll || value.Provider == YouTube || value.Metadata != nil {
 			exportMediaType = mediaType(value)
 		}
 		if value.RecordedSeconds != nil {

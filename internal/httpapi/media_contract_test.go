@@ -245,7 +245,8 @@ func TestPrimeHTTPAnalysisJoinsAcceptedNetflixIdentity(testContext *testing.T) {
 	}
 	var report media.Report
 	decodeResponse(testContext, getResponse(testContext, server.URL+"/api/viewing-history"), &report)
-	if len(report.Titles) != 1 || len(report.Titles[0].Providers) != 2 || report.Titles[0].ID != "tmdb:movie:2001" || report.Overview.RecordedSeconds != 120 {
+	if len(report.Titles) != 3 || len(report.Titles[0].Providers) != 2 || report.Titles[0].ID != "tmdb:movie:2001" || report.Titles[0].Activities != 4 ||
+		report.Overview.UniqueTitleCount != 1 || report.Overview.RecordedSeconds != 120 {
 		testContext.Fatalf("accepted shared identity or recorded time failed: %+v", report)
 	}
 	for query := range client.searchCallSnapshot() {
@@ -259,7 +260,7 @@ func TestPrimeHTTPAnalysisJoinsAcceptedNetflixIdentity(testContext *testing.T) {
 		testContext.Fatalf("accepted title history: %d %s", filtered.StatusCode, readBody(testContext, filtered))
 	}
 	decodeResponse(testContext, filtered, &titleHistory)
-	if titleHistory.Overview.ActivityCount != 2 {
+	if titleHistory.Overview.ActivityCount != 2 || len(titleHistory.Records) != 4 {
 		testContext.Fatal("shared title history missing records")
 	}
 	for _, record := range titleHistory.Records {

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/media"
 )
 
@@ -110,8 +110,24 @@ func (archive Archive) Records() []media.Record {
 	return slices.Clone(archive.records)
 }
 
-// Parse validates the complete bounded CSV before it can become active.
+// Parse validates recognized source columns or returns a bounded mapping review.
 func Parse(ctx context.Context, input io.Reader) (Archive, error) {
+	return ParseMapped(ctx, input, nil)
+}
+
+func historySchema() columnmapping.Schema {
+	return columnmapping.Schema{ID: "history", Label: "Crunchyroll history", Fields: []columnmapping.Field{
+		{ID: "history_date", Label: "History date", Meaning: "The date this history entry was recorded, in YYYY-MM-DD format.", Names: []string{"history_date"}, Required: true},
+		{ID: "series_or_collection", Label: "Series or collection", Meaning: "The parent series or collection supplied by Crunchyroll.", Names: []string{"series_or_collection"}, Required: true},
+		{ID: "title", Label: "Title", Meaning: "The individual episode, movie, or special title.", Names: []string{"title"}, Required: true},
+		{ID: "crunchyroll_status", Label: "Viewing status", Meaning: "The source playback status text or remaining time.", Names: []string{"crunchyroll_status"}, Required: true},
+		{ID: "format", Label: "Format", Meaning: "The source classification Episode, Movie, or Theatrical special.", Names: []string{"format"}, Required: true},
+		{ID: "crunchyroll_url", Label: "Watch URL", Meaning: "The Crunchyroll watch link identifying this individual item.", Names: []string{"crunchyroll_url"}, Required: true},
+	}}
+}
+
+// ParseMapped validates every source entry under an optional confirmed schema.
+func ParseMapped(ctx context.Context, input io.Reader, selections columnmapping.Confirmations) (Archive, error) {
 	if err := ctx.Err(); err != nil {
 		return Archive{}, err
 	}
@@ -125,36 +141,76 @@ func Parse(ctx context.Context, input io.Reader) (Archive, error) {
 	if !utf8.Valid(encoded) {
 		return Archive{}, invalidInput(1, "invalid UTF-8")
 	}
-	encoded = bytes.TrimPrefix(encoded, []byte("\xef\xbb\xbf"))
-	reader := csv.NewReader(bytes.NewReader(encoded))
-	reader.FieldsPerRecord = len(expectedHeader)
-	header, err := reader.Read()
-	if err != nil || !slices.Equal(header, expectedHeader) {
-		return Archive{}, invalidInput(1, "expected the captured profile-history columns")
+	reader, header, err := columnmapping.OpenCSV(bytes.NewReader(encoded))
+	if err != nil {
+		return Archive{}, invalidInput(1, "invalid history columns")
+	}
+	schema := historySchema()
+	if len(header) < schema.MinColumns() || columnmapping.ValidateHeader(header) != nil {
+		return Archive{}, invalidInput(1, "insufficient history columns")
+	}
+	matched, recognized := schema.Match(header)
+	confirmed := columnmapping.Confirmed{Selection: matched}
+	for id := range selections {
+		if id != schema.ID {
+			return Archive{}, invalidInput(1, "unknown history dataset confirmation")
+		}
+	}
+	if selected, ok := selections[schema.ID]; ok {
+		if selected.Check(header) != nil || selected.Selection.Validate(schema, len(header), true) != nil {
+			return Archive{}, invalidInput(1, "invalid confirmed history columns")
+		}
+		confirmed = selected
+		recognized = true
 	}
 	rows := []sourceRow{}
+	samples := [][]string{}
+	count := 0
 	for rowNumber := 2; ; rowNumber++ {
-		if err = ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return Archive{}, err
 		}
 		fields, readError := reader.Read()
 		if errors.Is(readError, io.EOF) {
 			break
 		}
-		if readError != nil {
-			return Archive{}, &InputError{Row: rowNumber, cause: readError}
+		if readError != nil || len(fields) != len(header) {
+			return Archive{}, invalidInput(rowNumber, "invalid history row width or CSV syntax")
 		}
-		if len(rows) >= MaxRows {
+		if count >= MaxRows {
 			return Archive{}, ErrTooLarge
 		}
-		row := sourceRow{HistoryDate: fields[0], Collection: fields[1], Title: fields[2], Status: fields[3], Format: fields[4], URL: fields[5]}
-		if err = row.validate(rowNumber); err != nil {
+		count++
+		for _, field := range fields {
+			if len(field) > MaxFieldBytes || strings.ContainsRune(field, '\x00') {
+				return Archive{}, invalidInput(rowNumber, "fields must contain bounded UTF-8 text")
+			}
+		}
+		if !recognized {
+			if len(samples) < columnmapping.MaxSampleRows {
+				samples = append(samples, slices.Clone(fields))
+			}
+			continue
+		}
+		row := sourceRow{
+			HistoryDate: confirmed.Value(fields, "history_date"), Collection: confirmed.Value(fields, "series_or_collection"),
+			Title: confirmed.Value(fields, "title"), Status: confirmed.Value(fields, "crunchyroll_status"),
+			Format: confirmed.Value(fields, "format"), URL: confirmed.Value(fields, "crunchyroll_url"),
+		}
+		if err := row.validate(rowNumber); err != nil {
 			return Archive{}, err
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) == 0 {
+	if count == 0 {
 		return Archive{}, invalidInput(2, "at least one history entry is required")
+	}
+	if !recognized {
+		profile, err := columnmapping.Sample(header, samples)
+		if err != nil {
+			return Archive{}, invalidInput(1, "invalid history column profile")
+		}
+		return Archive{}, &columnmapping.Required{Datasets: []columnmapping.Dataset{columnmapping.NewDataset(schema, profile)}}
 	}
 	return buildArchive(ctx, rows)
 }

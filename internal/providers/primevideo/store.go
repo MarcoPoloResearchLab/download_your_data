@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/privatepath"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/media"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/tmdb"
@@ -210,7 +211,7 @@ func (store *Store) Upload(ctx context.Context, id string, encoded []byte) (Gene
 	for _, candidate := range []*storedGeneration{store.state.Active, store.state.Pending} {
 		if candidate != nil && candidate.Generation.ID == id && candidate.Generation.AnalysisLevel == "local" && (candidate.Generation.State == AwaitingConfirmation || candidate.Generation.State == Ready) {
 			digest := sha256.Sum256(encoded)
-			if candidate.Generation.Preview.SourceHash == hex.EncodeToString(digest[:]) {
+			if candidate.Generation.Preview.SourceHash == hex.EncodeToString(digest[:]) && candidate.Generation.Preview.MappingHash == "" {
 				return cloneGeneration(candidate.Generation), nil
 			}
 			return Generation{}, newError("conflict", 0, nil)
@@ -225,19 +226,49 @@ func (store *Store) Upload(ctx context.Context, id string, encoded []byte) (Gene
 	transition(&pending.Generation, Validating)
 	bundle, err := ParseArchive(ctx, encoded)
 	if err != nil {
+		var review *columnmapping.Required
+		if errors.As(err, &review) {
+			return Generation{}, err
+		}
 		transition(&pending.Generation, Failed)
 		pending.Generation.Failure = errorCode(err)
 		pending.Records = []media.Activity{}
 		return Generation{}, errors.Join(err, store.save(next))
 	}
+	return store.publishPreview(ctx, next, bundle)
+}
+
+// UploadMappedArchive records a fully validated archive under its reviewed interpretation.
+func (store *Store) UploadMappedArchive(ctx context.Context, id string, bundle Bundle) (Generation, error) {
+	if err := ctx.Err(); err != nil {
+		return Generation{}, newError("canceled", 0, err)
+	}
+	if !columnmapping.ValidDigest(bundle.preview.MappingHash) || !columnmapping.ValidDigest(bundle.preview.SourceHash) {
+		return Generation{}, newError("invalid_mapping", 0, nil)
+	}
+	pending, err := store.pending(id, Receiving)
+	if err != nil {
+		return Generation{}, err
+	}
+	next := store.state
+	next.Pending = pending
+	transition(&pending.Generation, Validating)
+	return store.publishPreview(ctx, next, bundle)
+}
+
+func (store *Store) publishPreview(ctx context.Context, next libraryState, bundle Bundle) (Generation, error) {
+	if err := ctx.Err(); err != nil {
+		return Generation{}, newError("canceled", 0, err)
+	}
+	pending := next.Pending
 	preview := bundle.Preview()
 	pending.Generation.Preview = &preview
 	pending.Records = make([]media.Activity, 0, len(bundle.records))
 	for _, record := range bundle.records {
-		pending.Records = append(pending.Records, record.WithSource(id, "").Snapshot())
+		pending.Records = append(pending.Records, record.WithSource(pending.Generation.ID, "").Snapshot())
 	}
 	transition(&pending.Generation, AwaitingConfirmation)
-	if err = store.save(next); err != nil {
+	if err := store.save(next); err != nil {
 		return Generation{}, err
 	}
 	return cloneGeneration(pending.Generation), nil
@@ -323,7 +354,9 @@ func (store *Store) Select(ctx context.Context, id string, selection Selection) 
 		records = append(records, record.Snapshot())
 	}
 	next := store.state
-	if next.Active != nil && next.Active.Generation.Preview.SourceHash == pending.Generation.Preview.SourceHash && slices.Equal(next.Active.Generation.Datasets, selection.datasets) && next.Active.Generation.ProfileLabel == selection.label {
+	if next.Active != nil && next.Active.Generation.Preview.SourceHash == pending.Generation.Preview.SourceHash &&
+		next.Active.Generation.Preview.MappingHash == pending.Generation.Preview.MappingHash &&
+		slices.Equal(next.Active.Generation.Datasets, selection.datasets) && next.Active.Generation.ProfileLabel == selection.label {
 		next.Pending = nil
 		if err = store.save(next); err != nil {
 			return Generation{}, err
@@ -465,6 +498,9 @@ func validateState(state libraryState) error {
 			return newError("invalid_persistence", 0, nil)
 		}
 		if generation.State == AwaitingConfirmation && generation.Preview == nil {
+			return newError("invalid_persistence", 0, nil)
+		}
+		if generation.Preview != nil && generation.Preview.MappingHash != "" && !columnmapping.ValidDigest(generation.Preview.MappingHash) {
 			return newError("invalid_persistence", 0, nil)
 		}
 		for _, value := range stored.Records {
