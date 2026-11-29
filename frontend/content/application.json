@@ -92,6 +92,12 @@
       "surface": "guide",
       "icon_src": "images/providers/apple-passwords.png",
       "catalog_path": "/tools/password-merger/"
+    },
+    {
+      "id": "crunchyroll",
+      "surface": "format",
+      "icon_src": "images/providers/crunchyroll.png",
+      "catalog_path": "#guide/crunchyroll"
     }
   ],
   "instruction_screenshots": {
@@ -577,7 +583,8 @@
             {
               "text": "Choose the information, date range, format, notification email, and media quality.",
               "screenshot_id": "facebook-help-export-device",
-              "alt": "Facebook Help Center device export steps from Create export through Start export"
+              "alt": "Facebook Help Center device export steps from Create export through Start export",
+              "id": "select-information"
             },
             {
               "text": "Click Start export.",
@@ -1026,7 +1033,8 @@
             {
               "text": "On Request your data, find the category you need, such as Your Orders, Kindle, or Prime Video.",
               "screenshot_id": "amazon-privacy-request",
-              "alt": "Amazon Request your data list with Your Orders and Submit Request"
+              "alt": "Amazon Request your data list with Your Orders and Submit Request",
+              "id": "request-category"
             },
             {
               "text": "Select Submit Request beside that category.",
@@ -1119,8 +1127,220 @@
             }
           ],
           "note": "Use the CSV workflow when an app-to-app handoff does not complete. This guide does not upload your password file."
+        },
+        {
+          "id": "crunchyroll",
+          "nav": "Crunchyroll",
+          "title": "Crunchyroll CSV format",
+          "intro": "Import a CSV captured from a Crunchyroll profile’s visible watch history.",
+          "steps": [],
+          "refs": []
         }
-      ]
+      ],
+      "catalog": {
+        "heading": "Find your data",
+        "search_label": "Search by service or data type",
+        "categories_label": "Data categories",
+        "no_results": "No matching services or data types.",
+        "import_csv": "Import CSV",
+        "csv_header": "CSV header",
+        "format_help": "CSV format",
+        "csv_details": "Use UTF-8 CSV with YYYY-MM-DD dates and one visible profile-history entry per row. Set format to Episode, Movie, or Theatrical special and include an HTTPS Crunchyroll watch link.",
+        "section_names": {
+          "viewing-history": "Viewing history",
+          "social-activity": "Social activity",
+          "orders-purchases": "Orders & purchases",
+          "conversations": "Conversations",
+          "account-data-tools": "Account data & tools"
+        },
+        "entries": {
+          "netflix-viewing": {
+            "service": "Netflix",
+            "label": "Viewing history",
+            "keywords": [
+              "movies",
+              "series",
+              "watched",
+              "CSV"
+            ]
+          },
+          "prime-video-viewing": {
+            "service": "Prime Video",
+            "label": "Viewing history",
+            "keywords": [
+              "Amazon",
+              "movies",
+              "series",
+              "watched",
+              "ZIP"
+            ],
+            "topic_hint": "In Request your data, select Prime Video."
+          },
+          "youtube-history": {
+            "service": "YouTube",
+            "label": "Watch & search history",
+            "keywords": [
+              "videos",
+              "searches",
+              "Google",
+              "Takeout"
+            ]
+          },
+          "crunchyroll-profile": {
+            "service": "Crunchyroll",
+            "label": "Profile history CSV",
+            "keywords": [
+              "anime",
+              "episodes",
+              "watched",
+              "CSV"
+            ]
+          },
+          "facebook-posts": {
+            "service": "Facebook",
+            "label": "Posts & photos",
+            "keywords": [
+              "publications",
+              "pictures",
+              "timeline"
+            ],
+            "topic_hint": "When choosing information, select posts and photos."
+          },
+          "instagram-activity": {
+            "service": "Instagram",
+            "label": "Photos & activity",
+            "keywords": [
+              "posts",
+              "stories",
+              "reels",
+              "pictures"
+            ]
+          },
+          "threads-activity": {
+            "service": "Threads",
+            "label": "Posts & activity",
+            "keywords": [
+              "social",
+              "posts",
+              "replies"
+            ]
+          },
+          "linkedin-activity": {
+            "service": "LinkedIn",
+            "label": "Connections & activity",
+            "keywords": [
+              "contacts",
+              "network",
+              "profile"
+            ]
+          },
+          "tiktok-activity": {
+            "service": "TikTok",
+            "label": "Videos & activity",
+            "keywords": [
+              "posts",
+              "likes",
+              "watch",
+              "history"
+            ]
+          },
+          "x-posts": {
+            "service": "X",
+            "label": "Posts & archive",
+            "keywords": [
+              "Twitter",
+              "tweets",
+              "replies"
+            ]
+          },
+          "amazon-orders": {
+            "service": "Amazon",
+            "label": "Order history",
+            "keywords": [
+              "shopping",
+              "purchases",
+              "order",
+              "history"
+            ],
+            "topic_hint": "In Request your data, select Your Orders."
+          },
+          "openai-conversations": {
+            "service": "ChatGPT",
+            "label": "Conversations",
+            "keywords": [
+              "OpenAI",
+              "chats",
+              "messages",
+              "archive"
+            ]
+          },
+          "whatsapp-chats": {
+            "service": "WhatsApp",
+            "label": "Chats & media",
+            "keywords": [
+              "messages",
+              "conversations",
+              "attachments",
+              "export"
+            ]
+          },
+          "facebook-messages": {
+            "service": "Facebook",
+            "label": "Messages",
+            "keywords": [
+              "Messenger",
+              "chats",
+              "conversations"
+            ],
+            "topic_hint": "When choosing information, select messages."
+          },
+          "google-account": {
+            "service": "Google",
+            "label": "Account data",
+            "keywords": [
+              "Takeout",
+              "personal",
+              "information",
+              "export"
+            ]
+          },
+          "google-authenticator-export": {
+            "service": "Google Authenticator",
+            "label": "Authenticator export",
+            "keywords": [
+              "two-factor",
+              "verification",
+              "2FA",
+              "QR",
+              "codes"
+            ]
+          },
+          "password-merger": {
+            "service": "Passwords",
+            "label": "Merge password exports",
+            "keywords": [
+              "Apple",
+              "Safari",
+              "Chrome",
+              "Firefox",
+              "Vivaldi",
+              "passwords",
+              "CSV"
+            ]
+          },
+          "whatsapp-account": {
+            "service": "WhatsApp",
+            "label": "Account information",
+            "keywords": [
+              "profile",
+              "settings",
+              "personal",
+              "information",
+              "report"
+            ]
+          }
+        }
+      }
     },
     "es": {
       "site_title": "Descarga tus datos",
@@ -1426,7 +1646,8 @@
             {
               "text": "Elige la información, el intervalo de fechas, el formato, el correo de notificación y la calidad multimedia.",
               "screenshot_id": "facebook-help-export-device",
-              "alt": "Pasos del Centro de ayuda de Facebook para exportar al dispositivo, desde Crear exportación hasta Iniciar exportación"
+              "alt": "Pasos del Centro de ayuda de Facebook para exportar al dispositivo, desde Crear exportación hasta Iniciar exportación",
+              "id": "select-information"
             },
             {
               "text": "Pulsa Iniciar exportación.",
@@ -1875,7 +2096,8 @@
             {
               "text": "En Solicita tus datos, busca la categoría que necesitas, como Tus pedidos, Kindle o Prime Video.",
               "screenshot_id": "amazon-privacy-request",
-              "alt": "Lista Solicita tus datos de Amazon con Tus pedidos y Enviar solicitud"
+              "alt": "Lista Solicita tus datos de Amazon con Tus pedidos y Enviar solicitud",
+              "id": "request-category"
             },
             {
               "text": "Selecciona Enviar solicitud junto a esa categoría.",
@@ -1968,8 +2190,221 @@
             }
           ],
           "note": "Usa el flujo CSV cuando no se complete una transferencia entre apps. Esta guía no carga tu archivo de contraseñas."
+        },
+        {
+          "id": "crunchyroll",
+          "nav": "Crunchyroll",
+          "title": "Formato CSV de Crunchyroll",
+          "intro": "Importa un CSV con las entradas del historial visible de un perfil de Crunchyroll.",
+          "steps": [],
+          "refs": []
         }
-      ]
+      ],
+      "catalog": {
+        "heading": "Encuentra tus datos",
+        "search_label": "Busca por servicio o tipo de datos",
+        "categories_label": "Categorías de datos",
+        "no_results": "No hay servicios ni tipos de datos que coincidan.",
+        "import_csv": "Importar CSV",
+        "csv_header": "Cabecera del CSV",
+        "format_help": "Formato CSV",
+        "csv_details": "Usa un CSV UTF-8 con fechas YYYY-MM-DD y una entrada del historial visible del perfil por fila. Usa Episode, Movie o Theatrical special en format e incluye un enlace HTTPS de reproducción de Crunchyroll.",
+        "section_names": {
+          "viewing-history": "Historial de visualización",
+          "social-activity": "Actividad social",
+          "orders-purchases": "Pedidos y compras",
+          "conversations": "Conversaciones",
+          "account-data-tools": "Datos de cuenta y herramientas"
+        },
+        "entries": {
+          "netflix-viewing": {
+            "service": "Netflix",
+            "label": "Historial de visualización",
+            "keywords": [
+              "películas",
+              "series",
+              "vistos",
+              "CSV"
+            ]
+          },
+          "prime-video-viewing": {
+            "service": "Prime Video",
+            "label": "Historial de visualización",
+            "keywords": [
+              "Amazon",
+              "películas",
+              "series",
+              "vistos",
+              "ZIP"
+            ],
+            "topic_hint": "En Solicita tus datos, selecciona Prime Video."
+          },
+          "youtube-history": {
+            "service": "YouTube",
+            "label": "Historial de vídeos y búsquedas",
+            "keywords": [
+              "vídeos",
+              "búsquedas",
+              "Google",
+              "Takeout"
+            ]
+          },
+          "crunchyroll-profile": {
+            "service": "Crunchyroll",
+            "label": "CSV del historial del perfil",
+            "keywords": [
+              "anime",
+              "episodios",
+              "vistos",
+              "CSV"
+            ]
+          },
+          "facebook-posts": {
+            "service": "Facebook",
+            "label": "Publicaciones y fotos",
+            "keywords": [
+              "fotos",
+              "imágenes",
+              "cronología"
+            ],
+            "topic_hint": "Al elegir la información, selecciona publicaciones y fotos."
+          },
+          "instagram-activity": {
+            "service": "Instagram",
+            "label": "Fotos y actividad",
+            "keywords": [
+              "publicaciones",
+              "historias",
+              "reels",
+              "imágenes"
+            ]
+          },
+          "threads-activity": {
+            "service": "Threads",
+            "label": "Publicaciones y actividad",
+            "keywords": [
+              "publicaciones",
+              "respuestas",
+              "redes",
+              "sociales"
+            ]
+          },
+          "linkedin-activity": {
+            "service": "LinkedIn",
+            "label": "Contactos y actividad",
+            "keywords": [
+              "conexiones",
+              "red",
+              "perfil"
+            ]
+          },
+          "tiktok-activity": {
+            "service": "TikTok",
+            "label": "Vídeos y actividad",
+            "keywords": [
+              "publicaciones",
+              "me",
+              "gusta",
+              "historial"
+            ]
+          },
+          "x-posts": {
+            "service": "X",
+            "label": "Publicaciones y archivo",
+            "keywords": [
+              "Twitter",
+              "tuits",
+              "respuestas"
+            ]
+          },
+          "amazon-orders": {
+            "service": "Amazon",
+            "label": "Historial de pedidos",
+            "keywords": [
+              "compras",
+              "historial",
+              "pedidos"
+            ],
+            "topic_hint": "En Solicita tus datos, selecciona Tus pedidos."
+          },
+          "openai-conversations": {
+            "service": "ChatGPT",
+            "label": "Conversaciones",
+            "keywords": [
+              "OpenAI",
+              "chats",
+              "mensajes",
+              "archivo"
+            ]
+          },
+          "whatsapp-chats": {
+            "service": "WhatsApp",
+            "label": "Chats y archivos multimedia",
+            "keywords": [
+              "mensajes",
+              "conversaciones",
+              "adjuntos",
+              "exportar"
+            ]
+          },
+          "facebook-messages": {
+            "service": "Facebook",
+            "label": "Mensajes",
+            "keywords": [
+              "Messenger",
+              "chats",
+              "conversaciones"
+            ],
+            "topic_hint": "Al elegir la información, selecciona mensajes."
+          },
+          "google-account": {
+            "service": "Google",
+            "label": "Datos de la cuenta",
+            "keywords": [
+              "Takeout",
+              "información",
+              "personal",
+              "exportar"
+            ]
+          },
+          "google-authenticator-export": {
+            "service": "Google Authenticator",
+            "label": "Exportación de Authenticator",
+            "keywords": [
+              "verificación",
+              "dos",
+              "factores",
+              "2FA",
+              "códigos",
+              "QR"
+            ]
+          },
+          "password-merger": {
+            "service": "Contraseñas",
+            "label": "Combinar contraseñas exportadas",
+            "keywords": [
+              "Apple",
+              "Safari",
+              "Chrome",
+              "Firefox",
+              "Vivaldi",
+              "contraseñas",
+              "CSV"
+            ]
+          },
+          "whatsapp-account": {
+            "service": "WhatsApp",
+            "label": "Información de la cuenta",
+            "keywords": [
+              "perfil",
+              "ajustes",
+              "información",
+              "personal",
+              "informe"
+            ]
+          }
+        }
+      }
     },
     "fr": {
       "site_title": "Téléchargez vos données",
@@ -2275,7 +2710,8 @@
             {
               "text": "Choisissez les informations, la période, le format, l’adresse e-mail de notification et la qualité des contenus multimédias.",
               "screenshot_id": "facebook-help-export-device",
-              "alt": "Étapes du Centre d’aide Facebook pour exporter vers un appareil, de Créer une exportation à Démarrer l’exportation"
+              "alt": "Étapes du Centre d’aide Facebook pour exporter vers un appareil, de Créer une exportation à Démarrer l’exportation",
+              "id": "select-information"
             },
             {
               "text": "Cliquez sur Démarrer l’exportation.",
@@ -2724,7 +3160,8 @@
             {
               "text": "Dans Demander vos données, trouvez la catégorie nécessaire, comme Vos commandes, Kindle ou Prime Video.",
               "screenshot_id": "amazon-privacy-request",
-              "alt": "Liste Amazon Demander vos données avec Vos commandes et Soumettre la demande"
+              "alt": "Liste Amazon Demander vos données avec Vos commandes et Soumettre la demande",
+              "id": "request-category"
             },
             {
               "text": "Sélectionnez Soumettre la demande à côté de cette catégorie.",
@@ -2817,8 +3254,224 @@
             }
           ],
           "note": "Utilisez le flux CSV si le transfert entre apps ne se termine pas. Ce guide n’envoie pas votre fichier de mots de passe."
+        },
+        {
+          "id": "crunchyroll",
+          "nav": "Crunchyroll",
+          "title": "Format CSV Crunchyroll",
+          "intro": "Importez un CSV contenant les entrées de l’historique visible d’un profil Crunchyroll.",
+          "steps": [],
+          "refs": []
         }
-      ]
+      ],
+      "catalog": {
+        "heading": "Retrouvez vos données",
+        "search_label": "Rechercher par service ou type de données",
+        "categories_label": "Catégories de données",
+        "no_results": "Aucun service ni type de données ne correspond.",
+        "import_csv": "Importer un CSV",
+        "csv_header": "En-tête du CSV",
+        "format_help": "Format CSV",
+        "csv_details": "Utilisez un CSV UTF-8, des dates YYYY-MM-DD et une entrée de l’historique visible du profil par ligne. Indiquez Episode, Movie ou Theatrical special dans format et ajoutez un lien HTTPS de lecture Crunchyroll.",
+        "section_names": {
+          "viewing-history": "Historique de visionnage",
+          "social-activity": "Activité sociale",
+          "orders-purchases": "Commandes et achats",
+          "conversations": "Conversations",
+          "account-data-tools": "Données du compte et outils"
+        },
+        "entries": {
+          "netflix-viewing": {
+            "service": "Netflix",
+            "label": "Historique de visionnage",
+            "keywords": [
+              "films",
+              "séries",
+              "regardés",
+              "CSV"
+            ]
+          },
+          "prime-video-viewing": {
+            "service": "Prime Video",
+            "label": "Historique de visionnage",
+            "keywords": [
+              "Amazon",
+              "films",
+              "séries",
+              "regardés",
+              "ZIP"
+            ],
+            "topic_hint": "Dans Demander vos données, sélectionnez Prime Video."
+          },
+          "youtube-history": {
+            "service": "YouTube",
+            "label": "Historique des vidéos et recherches",
+            "keywords": [
+              "vidéos",
+              "recherches",
+              "Google",
+              "Takeout"
+            ]
+          },
+          "crunchyroll-profile": {
+            "service": "Crunchyroll",
+            "label": "CSV de l’historique du profil",
+            "keywords": [
+              "anime",
+              "épisodes",
+              "regardés",
+              "CSV"
+            ]
+          },
+          "facebook-posts": {
+            "service": "Facebook",
+            "label": "Publications et photos",
+            "keywords": [
+              "images",
+              "journal",
+              "photos"
+            ],
+            "topic_hint": "Lors du choix des informations, sélectionnez les publications et les photos."
+          },
+          "instagram-activity": {
+            "service": "Instagram",
+            "label": "Photos et activité",
+            "keywords": [
+              "publications",
+              "stories",
+              "reels",
+              "images"
+            ]
+          },
+          "threads-activity": {
+            "service": "Threads",
+            "label": "Publications et activité",
+            "keywords": [
+              "publications",
+              "réponses",
+              "réseau",
+              "social"
+            ]
+          },
+          "linkedin-activity": {
+            "service": "LinkedIn",
+            "label": "Relations et activité",
+            "keywords": [
+              "contacts",
+              "réseau",
+              "profil"
+            ]
+          },
+          "tiktok-activity": {
+            "service": "TikTok",
+            "label": "Vidéos et activité",
+            "keywords": [
+              "publications",
+              "mentions",
+              "j’aime",
+              "historique"
+            ]
+          },
+          "x-posts": {
+            "service": "X",
+            "label": "Publications et archive",
+            "keywords": [
+              "Twitter",
+              "tweets",
+              "réponses"
+            ]
+          },
+          "amazon-orders": {
+            "service": "Amazon",
+            "label": "Historique des commandes",
+            "keywords": [
+              "achats",
+              "historique",
+              "commandes"
+            ],
+            "topic_hint": "Dans Demander vos données, sélectionnez Vos commandes."
+          },
+          "openai-conversations": {
+            "service": "ChatGPT",
+            "label": "Conversations",
+            "keywords": [
+              "OpenAI",
+              "discussions",
+              "messages",
+              "archive"
+            ]
+          },
+          "whatsapp-chats": {
+            "service": "WhatsApp",
+            "label": "Discussions et médias",
+            "keywords": [
+              "messages",
+              "conversations",
+              "pièces",
+              "jointes",
+              "exporter"
+            ]
+          },
+          "facebook-messages": {
+            "service": "Facebook",
+            "label": "Messages",
+            "keywords": [
+              "Messenger",
+              "discussions",
+              "conversations"
+            ],
+            "topic_hint": "Lors du choix des informations, sélectionnez les messages."
+          },
+          "google-account": {
+            "service": "Google",
+            "label": "Données du compte",
+            "keywords": [
+              "Takeout",
+              "informations",
+              "personnelles",
+              "exporter"
+            ]
+          },
+          "google-authenticator-export": {
+            "service": "Google Authenticator",
+            "label": "Exportation Authenticator",
+            "keywords": [
+              "authentification",
+              "deux",
+              "facteurs",
+              "2FA",
+              "codes",
+              "QR"
+            ]
+          },
+          "password-merger": {
+            "service": "Mots de passe",
+            "label": "Fusionner des exports de mots de passe",
+            "keywords": [
+              "Apple",
+              "Safari",
+              "Chrome",
+              "Firefox",
+              "Vivaldi",
+              "mots",
+              "de",
+              "passe",
+              "CSV"
+            ]
+          },
+          "whatsapp-account": {
+            "service": "WhatsApp",
+            "label": "Informations du compte",
+            "keywords": [
+              "profil",
+              "paramètres",
+              "informations",
+              "personnelles",
+              "rapport"
+            ]
+          }
+        }
+      }
     },
     "ru": {
       "site_title": "Скачать ваши данные",
@@ -3124,7 +3777,8 @@
             {
               "text": "Выберите данные, диапазон дат, формат, адрес электронной почты для уведомлений и качество медиафайлов.",
               "screenshot_id": "facebook-help-export-device",
-              "alt": "Инструкции Справочного центра Facebook по экспорту на устройство: от создания до запуска экспорта"
+              "alt": "Инструкции Справочного центра Facebook по экспорту на устройство: от создания до запуска экспорта",
+              "id": "select-information"
             },
             {
               "text": "Нажмите «Начать экспорт».",
@@ -3573,7 +4227,8 @@
             {
               "text": "На странице «Запрос данных» найдите нужную категорию, например «Ваши заказы», Kindle или Prime Video.",
               "screenshot_id": "amazon-privacy-request",
-              "alt": "Список Amazon «Запрос данных» с пунктом «Ваши заказы» и кнопкой «Отправить запрос»"
+              "alt": "Список Amazon «Запрос данных» с пунктом «Ваши заказы» и кнопкой «Отправить запрос»",
+              "id": "request-category"
             },
             {
               "text": "Нажмите «Отправить запрос» рядом с нужной категорией.",
@@ -3666,8 +4321,341 @@
             }
           ],
           "note": "Используйте CSV, если передача между приложениями не завершается. Это руководство не загружает ваш файл паролей."
+        },
+        {
+          "id": "crunchyroll",
+          "nav": "Crunchyroll",
+          "title": "Формат CSV для Crunchyroll",
+          "intro": "Импортируйте CSV с записями из видимой истории просмотров профиля Crunchyroll.",
+          "steps": [],
+          "refs": []
         }
-      ]
+      ],
+      "catalog": {
+        "heading": "Найдите свои данные",
+        "search_label": "Поиск по сервису или типу данных",
+        "categories_label": "Категории данных",
+        "no_results": "Подходящие сервисы и типы данных не найдены.",
+        "import_csv": "Импортировать CSV",
+        "csv_header": "Заголовок CSV",
+        "format_help": "Формат CSV",
+        "csv_details": "Используйте CSV в кодировке UTF-8, даты YYYY-MM-DD и одну запись из видимой истории профиля в каждой строке. В поле format укажите Episode, Movie или Theatrical special и добавьте ссылку HTTPS на просмотр в Crunchyroll.",
+        "section_names": {
+          "viewing-history": "История просмотров",
+          "social-activity": "Активность в соцсетях",
+          "orders-purchases": "Заказы и покупки",
+          "conversations": "Разговоры",
+          "account-data-tools": "Данные аккаунта и инструменты"
+        },
+        "entries": {
+          "netflix-viewing": {
+            "service": "Netflix",
+            "label": "История просмотров",
+            "keywords": [
+              "фильмы",
+              "сериалы",
+              "просмотрено",
+              "CSV"
+            ]
+          },
+          "prime-video-viewing": {
+            "service": "Prime Video",
+            "label": "История просмотров",
+            "keywords": [
+              "Amazon",
+              "фильмы",
+              "сериалы",
+              "просмотрено",
+              "ZIP"
+            ],
+            "topic_hint": "На странице «Запрос данных» выберите Prime Video."
+          },
+          "youtube-history": {
+            "service": "YouTube",
+            "label": "История просмотров и поиска",
+            "keywords": [
+              "видео",
+              "запросы",
+              "Google",
+              "Takeout"
+            ]
+          },
+          "crunchyroll-profile": {
+            "service": "Crunchyroll",
+            "label": "CSV истории профиля",
+            "keywords": [
+              "аниме",
+              "эпизоды",
+              "просмотрено",
+              "CSV"
+            ]
+          },
+          "facebook-posts": {
+            "service": "Facebook",
+            "label": "Публикации и фотографии",
+            "keywords": [
+              "посты",
+              "фото",
+              "изображения",
+              "лента"
+            ],
+            "topic_hint": "При выборе данных отметьте публикации и фотографии."
+          },
+          "instagram-activity": {
+            "service": "Instagram",
+            "label": "Фотографии и активность",
+            "keywords": [
+              "посты",
+              "истории",
+              "reels",
+              "изображения"
+            ]
+          },
+          "threads-activity": {
+            "service": "Threads",
+            "label": "Публикации и активность",
+            "keywords": [
+              "посты",
+              "ответы",
+              "социальная",
+              "сеть"
+            ]
+          },
+          "linkedin-activity": {
+            "service": "LinkedIn",
+            "label": "Контакты и активность",
+            "keywords": [
+              "связи",
+              "сеть",
+              "профиль"
+            ]
+          },
+          "tiktok-activity": {
+            "service": "TikTok",
+            "label": "Видео и активность",
+            "keywords": [
+              "публикации",
+              "лайки",
+              "история"
+            ]
+          },
+          "x-posts": {
+            "service": "X",
+            "label": "Публикации и архив",
+            "keywords": [
+              "Twitter",
+              "твиты",
+              "ответы"
+            ]
+          },
+          "amazon-orders": {
+            "service": "Amazon",
+            "label": "История заказов",
+            "keywords": [
+              "покупки",
+              "история",
+              "заказов"
+            ],
+            "topic_hint": "На странице «Запрос данных» выберите «Ваши заказы»."
+          },
+          "openai-conversations": {
+            "service": "ChatGPT",
+            "label": "Разговоры",
+            "keywords": [
+              "OpenAI",
+              "чаты",
+              "сообщения",
+              "архив"
+            ]
+          },
+          "whatsapp-chats": {
+            "service": "WhatsApp",
+            "label": "Чаты и медиафайлы",
+            "keywords": [
+              "сообщения",
+              "разговоры",
+              "вложения",
+              "экспорт"
+            ]
+          },
+          "facebook-messages": {
+            "service": "Facebook",
+            "label": "Сообщения",
+            "keywords": [
+              "Messenger",
+              "чаты",
+              "разговоры"
+            ],
+            "topic_hint": "При выборе данных отметьте сообщения."
+          },
+          "google-account": {
+            "service": "Google",
+            "label": "Данные аккаунта",
+            "keywords": [
+              "Takeout",
+              "персональные",
+              "данные",
+              "экспорт"
+            ]
+          },
+          "google-authenticator-export": {
+            "service": "Google Authenticator",
+            "label": "Экспорт из Authenticator",
+            "keywords": [
+              "двухфакторная",
+              "аутентификация",
+              "2FA",
+              "QR",
+              "коды"
+            ]
+          },
+          "password-merger": {
+            "service": "Пароли",
+            "label": "Объединить экспорт паролей",
+            "keywords": [
+              "Apple",
+              "Safari",
+              "Chrome",
+              "Firefox",
+              "Vivaldi",
+              "пароли",
+              "CSV"
+            ]
+          },
+          "whatsapp-account": {
+            "service": "WhatsApp",
+            "label": "Информация об аккаунте",
+            "keywords": [
+              "профиль",
+              "настройки",
+              "персональные",
+              "данные",
+              "отчёт"
+            ]
+          }
+        }
+      }
     }
+  },
+  "catalog": {
+    "sections": [
+      "viewing-history",
+      "social-activity",
+      "orders-purchases",
+      "conversations",
+      "account-data-tools"
+    ],
+    "entries": [
+      {
+        "id": "netflix-viewing",
+        "provider": "netflix",
+        "section": "viewing-history",
+        "action": "viewing-history"
+      },
+      {
+        "id": "prime-video-viewing",
+        "provider": "amazon",
+        "section": "viewing-history",
+        "topic": {
+          "id": "prime-video",
+          "step_id": "request-category"
+        },
+        "action": "viewing-history"
+      },
+      {
+        "id": "youtube-history",
+        "provider": "youtube",
+        "section": "viewing-history"
+      },
+      {
+        "id": "crunchyroll-profile",
+        "provider": "crunchyroll",
+        "section": "viewing-history",
+        "action": "crunchyroll-import"
+      },
+      {
+        "id": "facebook-posts",
+        "provider": "facebook",
+        "section": "social-activity",
+        "topic": {
+          "id": "posts-photos",
+          "step_id": "select-information"
+        }
+      },
+      {
+        "id": "instagram-activity",
+        "provider": "instagram",
+        "section": "social-activity"
+      },
+      {
+        "id": "threads-activity",
+        "provider": "threads",
+        "section": "social-activity"
+      },
+      {
+        "id": "linkedin-activity",
+        "provider": "linkedin",
+        "section": "social-activity"
+      },
+      {
+        "id": "tiktok-activity",
+        "provider": "tiktok",
+        "section": "social-activity"
+      },
+      {
+        "id": "x-posts",
+        "provider": "x",
+        "section": "social-activity"
+      },
+      {
+        "id": "amazon-orders",
+        "provider": "amazon",
+        "section": "orders-purchases",
+        "topic": {
+          "id": "your-orders",
+          "step_id": "request-category"
+        }
+      },
+      {
+        "id": "openai-conversations",
+        "provider": "openai",
+        "section": "conversations",
+        "action": "openai"
+      },
+      {
+        "id": "whatsapp-chats",
+        "provider": "whatsapp",
+        "section": "conversations"
+      },
+      {
+        "id": "facebook-messages",
+        "provider": "facebook",
+        "section": "conversations",
+        "topic": {
+          "id": "messages",
+          "step_id": "select-information"
+        }
+      },
+      {
+        "id": "google-account",
+        "provider": "google",
+        "section": "account-data-tools"
+      },
+      {
+        "id": "google-authenticator-export",
+        "provider": "google-authenticator",
+        "section": "account-data-tools"
+      },
+      {
+        "id": "password-merger",
+        "provider": "apple-passwords",
+        "section": "account-data-tools"
+      },
+      {
+        "id": "whatsapp-account",
+        "provider": "whatsapp",
+        "section": "account-data-tools"
+      }
+    ]
   }
 }

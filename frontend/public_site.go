@@ -121,8 +121,47 @@ type applicationResourceData struct {
 	Credits                json.RawMessage                     `json:"credits"`
 	TitleLinks             json.RawMessage                     `json:"title_links"`
 	ProviderRegistry       []applicationProviderDefinition     `json:"provider_registry"`
+	Catalog                applicationCatalog                  `json:"catalog"`
 	InstructionScreenshots map[string][]applicationScreenshot  `json:"instruction_screenshots"`
 	Strings                map[string]applicationLocalizedData `json:"strings"`
+}
+
+type applicationCatalog struct {
+	Sections []string                  `json:"sections"`
+	Entries  []applicationCatalogEntry `json:"entries"`
+}
+
+type applicationCatalogEntry struct {
+	ID       string                 `json:"id"`
+	Provider string                 `json:"provider"`
+	Section  string                 `json:"section"`
+	Topic    *applicationGuideTopic `json:"topic"`
+	Action   string                 `json:"action"`
+}
+
+type applicationGuideTopic struct {
+	ID     string `json:"id"`
+	StepID string `json:"step_id"`
+}
+
+type applicationLocalizedCatalog struct {
+	Heading         string                                 `json:"heading"`
+	SearchLabel     string                                 `json:"search_label"`
+	CategoriesLabel string                                 `json:"categories_label"`
+	NoResults       string                                 `json:"no_results"`
+	FormatHelp      string                                 `json:"format_help"`
+	ImportCSV       string                                 `json:"import_csv"`
+	CSVHeader       string                                 `json:"csv_header"`
+	CSVDetails      string                                 `json:"csv_details"`
+	SectionNames    map[string]string                      `json:"section_names"`
+	Entries         map[string]applicationCatalogEntryCopy `json:"entries"`
+}
+
+type applicationCatalogEntryCopy struct {
+	Service   string   `json:"service"`
+	Label     string   `json:"label"`
+	Keywords  []string `json:"keywords"`
+	TopicHint string   `json:"topic_hint"`
 }
 
 type applicationProviderDefinition struct {
@@ -141,6 +180,7 @@ type applicationScreenshot struct {
 type applicationLocalizedData struct {
 	SiteTitle string                         `json:"site_title"`
 	UI        map[string]json.RawMessage     `json:"ui"`
+	Catalog   applicationLocalizedCatalog    `json:"catalog"`
 	Platforms []applicationLocalizedProvider `json:"platforms"`
 }
 
@@ -155,6 +195,7 @@ type applicationLocalizedProvider struct {
 }
 
 type applicationGuideStep struct {
+	ID           string `json:"id"`
 	Text         string `json:"text"`
 	ScreenshotID string `json:"screenshot_id"`
 	Alt          string `json:"alt"`
@@ -486,7 +527,7 @@ func validateResourceRegistry(
 	providerExportCoverage := make(map[string]struct{}, len(providers))
 	instructionProviderCount := 0
 	for _, provider := range applicationData.ProviderRegistry {
-		if provider.Surface != "tool" {
+		if provider.Surface == "guide" || provider.Surface == "workspace" {
 			instructionProviderCount++
 		}
 	}

@@ -491,9 +491,9 @@ func validateInstructionScreenshotLocales(
 		}
 		platformByID := make(map[string]instructionScreenshotLocalizedPlatform, len(locale.Platforms))
 		for _, platform := range locale.Platforms {
-			if platform.ID == "google-authenticator" {
+			if platform.ID == "google-authenticator" || platform.ID == "crunchyroll" {
 				if len(platform.Steps) != 0 {
-					testContext.Fatalf("locale %q tool provider %q must not contain instruction content", localeID, platform.ID)
+					testContext.Fatalf("locale %q provider %q must not contain export instructions", localeID, platform.ID)
 				}
 				continue
 			}

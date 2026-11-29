@@ -1,12 +1,17 @@
 // @ts-check
 
 import {APIError,getOpenAIProvider,initializeAPI,resetAPI,searchOpenAI} from './api.js';
+import {CATALOG_ACTION_HASHES,catalogQueryWords,matchesCatalogSearch,validateCatalog} from './catalog.js';
 import {element} from './dom.js';
 import {instructionLinkURL} from './provider-links.js';
-import {clearMediaWorkspace,hydrateMediaWorkspace,renderMediaWorkspace} from './media-workspace.js';
+import {CRUNCHYROLL_HEADER,clearMediaWorkspace,hydrateMediaWorkspace,renderMediaWorkspace} from './media-workspace.js';
 import {MEDIA_COPY} from './media-copy.js';
 import {
   GUIDE_ONLY_PROVIDER_IDS,
+  CRUNCHYROLL_IMPORT_HASH,
+  CRUNCHYROLL_PROVIDER,
+  catalogHash,
+  guideTopicHash,
   isWorkspaceRoute,
   navigate,
   parseRoute,
@@ -194,7 +199,8 @@ const state = {
   capabilities: null,
   locale: 'en',
   theme: 'dark',
-  route: {name: 'catalog'},
+  route: /** @type {import('./routing.js').Route} */ ({name: 'catalog'}),
+  catalogQuery: '',
   sharedAuthStatus: 'pending',
   workspaceStatus: 'idle',
   workspaceProvider: '',
@@ -211,6 +217,9 @@ const state = {
   actionError: null,
   workspaceController: null
 };
+
+/** @type {import('./routing.js').Route|null} */
+let positionedRoute = null;
 
 const app = document.querySelector('#app');
 const announcer = document.querySelector('#app-announcer');
@@ -282,6 +291,7 @@ function handleSharedAuthenticated() {
 
 function handleSharedUnauthenticated() {
   state.sharedAuthStatus = 'unauthenticated';
+  if (isWorkspaceRoute(state.route)) positionedRoute = null;
   clearProtectedWorkspace();
   if (state.data) {
     render();
@@ -325,7 +335,9 @@ async function hydrateWorkspace(providerID) {
     if (providerID === 'openai') {
       state.openai = await getOpenAIProvider(controller.signal);
     } else {
-      await hydrateMediaWorkspace(controller.signal,state.locale);
+      const importProvider = state.route.name === VIEWING_HISTORY_ROUTE
+        ? state.route.importProvider : undefined;
+      await hydrateMediaWorkspace(controller.signal, state.locale, importProvider);
     }
     if (
       controller.signal.aborted ||
@@ -448,9 +460,13 @@ function render() {
     renderOpenAIWorkspace();
   } else if (state.route.name === VIEWING_HISTORY_ROUTE) {
     setHeaderContext(MEDIA_COPY[state.locale].heading);
-    replaceApp(renderMediaWorkspace(ui(),state.locale,render));
+    const workspace = renderMediaWorkspace(ui(), state.locale, render);
+    replaceApp(workspace);
+    if (state.route.importProvider) {
+      positionRouteTarget(workspace.querySelector(`[data-media-import="${state.route.importProvider}"]`));
+    }
   } else if (state.route.name === 'guide') {
-    renderGuide(state.route.provider);
+    renderGuide(state.route.provider, state.route.topic);
   } else if (state.route.name === 'credits') {
     renderCredits();
   } else {
@@ -518,66 +534,164 @@ function renderWorkspaceGate(providerID) {
 }
 
 function renderCatalog() {
-  setHeaderContext(ui().provider_catalog);
+  const copy = localized().catalog;
+  const {sections, entries} = state.data.catalog;
+  const section = state.route.name === 'catalog' ? state.route.section : undefined;
+  const jumpToSection = sections.includes(section) && positionedRoute !== state.route;
+  if (jumpToSection) state.catalogQuery = '';
+  setHeaderContext(copy.heading);
+
+  const authenticated = state.sharedAuthStatus === 'authenticated';
   const root = element('div', {class: 'catalog'});
   const heading = element('div', {class: 'page-heading'});
-  const copy = element('div');
-  copy.append(element('h1', {text: ui().private_workspace}));
-  heading.append(copy);
-  heading.append(element('a',{class:'button button-primary',href:`#app/${VIEWING_HISTORY_ROUTE}`,text:MEDIA_COPY[state.locale].heading}));
-
-  const grid = element('section', {
-    class: 'catalog-grid',
-    'aria-label': ui().provider_catalog
-  });
-  for (const providerDefinition of state.data.provider_registry) {
-    const localized = localizedProvider(providerDefinition.id);
-    const card = element('mpr-entity-card', {
-      class: 'provider-card',
-      layout: 'tile',
-      'data-provider-id': providerDefinition.id
-    });
-    const providerLink = element('a', {
-      class: 'provider-card-guide',
-      slot: 'title',
-      href: providerDefinition.catalog_path,
-      'aria-label': localized.nav,
-    });
-    const providerName = element('h2', {
-      class: 'provider-name',
-      slot: 'title',
-      text: localized.nav
-    });
-    const mark = providerMark(providerDefinition.id, localized.nav, providerDefinition.icon_src);
-    mark.setAttribute('slot', 'media');
-    card.append(
-      providerLink,
-      mark,
-      providerName,
-      element('p', {class: 'provider-summary', slot: 'summary', text: localized.intro})
-    );
-    if (providerDefinition.surface === 'workspace' || providerDefinition.id === 'amazon') {
-      const analysisRoute = ['netflix', 'amazon'].includes(providerDefinition.id)
-        ? VIEWING_HISTORY_ROUTE : providerDefinition.id;
-      card.append(actionButton(ui().data_analysis, {
-        slot: 'actions',
-        'data-route': analysisRoute,
-        class: 'button button-primary provider-analysis-action'
-      }));
-    }
-    grid.append(card);
+  heading.append(element('h1', {text: copy.heading}));
+  if (authenticated) {
+    const workspaceLabel = MEDIA_COPY[state.locale].heading;
+    heading.append(element('a', {
+      class: 'button button-primary',
+      href: CATALOG_ACTION_HASHES[VIEWING_HISTORY_ROUTE],
+      'aria-label': `${ui().open} ${workspaceLabel}`,
+      text: workspaceLabel
+    }));
   }
-  root.append(heading, grid);
+
+  const originalInput = app.querySelector('#catalog-search');
+  const restoreSearchFocus = originalInput instanceof HTMLInputElement &&
+    originalInput === document.activeElement;
+  const input = /** @type {HTMLInputElement} */ (element('input', {
+    type: 'search',
+    id: 'catalog-search',
+    value: state.catalogQuery,
+    placeholder: copy.search_label
+  }));
+  const search = element('div', {class: 'catalog-search', role: 'search'},
+    element('label', {class: 'sr-only', for: 'catalog-search', text: copy.search_label}),
+    input
+  );
+  const categories = element('nav', {class: 'catalog-categories', 'aria-label': copy.categories_label});
+  const results = element('div', {class: 'catalog-results'});
+  const providers = new Map(localized().platforms.map((provider) => [provider.id, provider]));
+  const definitions = new Map(state.data.provider_registry.map((provider) => [provider.id, provider]));
+  const tasks = entries.map((entry) => {
+    const labels = copy.entries[entry.id];
+    const service = labels.service ?? providers.get(entry.provider).nav;
+    return {
+      entry,
+      definition: definitions.get(entry.provider),
+      service,
+      label: labels.label,
+      searchLabels: [entry.provider, service, labels.label,
+        copy.section_names[entry.section], ...labels.keywords]
+    };
+  });
+
+  function drawResults() {
+    const words = catalogQueryWords(state.catalogQuery);
+    const matching = tasks.filter((task) => matchesCatalogSearch(words, task.searchLabels));
+    results.replaceChildren();
+    if (!matching.length) {
+      results.append(element('p', {class: 'catalog-empty', role: 'status', text: copy.no_results}));
+      return;
+    }
+    for (const id of sections) {
+      const sectionTasks = matching.filter((task) => task.entry.section === id);
+      if (!sectionTasks.length) continue;
+      const titleID = `catalog-section-${id}`;
+      const grid = element('div', {class: 'catalog-grid'});
+      for (const task of sectionTasks) grid.append(renderCatalogCard(task, copy, authenticated));
+      results.append(element('section', {class: 'catalog-section', 'aria-labelledby': titleID},
+        element('h2', {id: titleID, tabindex: '-1', text: copy.section_names[id]}),
+        grid
+      ));
+    }
+  }
+
+  for (const id of sections) {
+    const link = element('a', {href: catalogHash(id), text: copy.section_names[id]});
+    link.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+          window.location.hash !== catalogHash(id)) return;
+      event.preventDefault();
+      state.catalogQuery = '';
+      input.value = '';
+      drawResults();
+      focusRouteTarget(document.getElementById(`catalog-section-${id}`));
+    });
+    categories.append(link);
+  }
+  input.addEventListener('input', () => {
+    state.catalogQuery = input.value;
+    drawResults();
+  });
+  drawResults();
+  root.append(heading, search, categories, results);
   replaceApp(root);
+  if (jumpToSection) {
+    positionRouteTarget(document.getElementById(`catalog-section-${section}`));
+  } else if (restoreSearchFocus) {
+    input.focus({preventScroll: true});
+    input.setSelectionRange(originalInput.selectionStart, originalInput.selectionEnd);
+  }
 }
 
-function renderGuide(providerID) {
+function renderCatalogCard({entry, definition, service, label}, copy, authenticated) {
+  const card = element('mpr-entity-card', {
+    class: 'provider-card',
+    layout: 'tile',
+    'data-provider-id': entry.provider,
+    'data-entry-id': entry.id
+  });
+  const mark = providerMark(entry.provider, service, definition.icon_src);
+  mark.setAttribute('slot', 'media');
+  const publicLabel = definition.surface === 'format'
+    ? copy.format_help
+    : definition.catalog_path.startsWith('/tools/') ? ui().open : ui().view_guide;
+  card.append(
+    mark,
+    element('h3', {class: 'provider-name', slot: 'title', text: service}),
+    element('div', {class: 'provider-summary', slot: 'summary'},
+      element('p', {text: label}),
+      element('a', {
+        class: 'provider-card-guide',
+        href: entry.topic ? guideTopicHash(definition.catalog_path, entry.topic.id) : definition.catalog_path,
+        'aria-label': `${publicLabel} · ${service} · ${label}`,
+        text: publicLabel
+      })
+    )
+  );
+  if (authenticated && entry.action) {
+    const actionLabel = entry.action === 'crunchyroll-import' ? copy.import_csv : ui().data_analysis;
+    card.append(element('a', {
+      class: 'button button-primary provider-analysis-action',
+      slot: 'actions',
+      href: CATALOG_ACTION_HASHES[entry.action],
+      'aria-label': `${actionLabel} · ${service} · ${label}`,
+      text: actionLabel
+    }));
+  }
+  return card;
+}
+
+function positionRouteTarget(target) {
+  if (positionedRoute === state.route || !(target instanceof HTMLElement)) return;
+  positionedRoute = state.route;
+  focusRouteTarget(target);
+}
+
+function focusRouteTarget(target) {
+  target.focus({preventScroll: true});
+  target.scrollIntoView({block: 'start'});
+}
+
+function renderGuide(providerID, topicID) {
   const provider = localizedProvider(providerID);
   if (!provider) {
     navigate('catalog');
     return;
   }
   setHeaderContext(provider.title);
+  const format = providerDefinition(providerID).surface === 'format';
+  const catalogCopy = localized().catalog;
   const root = element('div', {class: 'guide'});
   const heading = element('div', {class: 'page-heading'});
   const copy = element('div');
@@ -586,19 +700,23 @@ function renderGuide(providerID) {
       'a',
       {class: 'back-link', href: '#catalog', text: `← ${ui().back_catalog}`}
     ),
-    element('p', {class: 'page-kicker', text: ui().guide_title}),
+    format ? null : element('p', {class: 'page-kicker', text: ui().guide_title}),
     element('h1', {text: provider.title}),
     element('p', {class: 'lede', text: provider.intro})
   );
   heading.append(copy);
-  if (WORKSPACE_PROVIDER_IDS.includes(providerID)) {
+  if (state.sharedAuthStatus === 'authenticated' && (format || WORKSPACE_PROVIDER_IDS.includes(providerID))) {
     const actions = element('div', {class: 'page-heading-actions'});
-    actions.append(
-      actionButton(ui().open, {
-        'data-route': providerID==='netflix'?VIEWING_HISTORY_ROUTE:providerID,
-        class: 'button button-primary'
+    actions.append(format
+      ? element('a', {
+        href: CRUNCHYROLL_IMPORT_HASH,
+        class: 'button button-primary provider-analysis-action',
+        text: catalogCopy.import_csv
       })
-    );
+      : actionButton(ui().open, {
+        'data-route': providerID === 'netflix' ? VIEWING_HISTORY_ROUTE : providerID,
+        class: 'button button-primary'
+      }));
     heading.append(actions);
   }
 
@@ -606,9 +724,22 @@ function renderGuide(providerID) {
     id: provider.id,
     class: 'panel panel-raised guide-card'
   });
+  if (format) {
+    section.append(
+      element('h2', {text: catalogCopy.csv_header}),
+      element('pre', {class: 'guide-csv-header'}, element('code', {text: CRUNCHYROLL_HEADER.join(',')})),
+      element('p', {class: 'panel-copy', text: catalogCopy.csv_details})
+    );
+    root.append(heading, section);
+    replaceApp(root);
+    return;
+  }
+  const topic = topicID && state.data.catalog.entries.find(
+    (entry) => entry.provider === providerID && entry.topic?.id === topicID
+  );
   section.append(
     element('h2', {text: ui().guide_steps_title}),
-    renderInstructionSteps(provider)
+    renderInstructionSteps(provider, topic?.topic, topic && catalogCopy.entries[topic.id].topic_hint)
   );
 
   if (provider.refs.length) {
@@ -638,14 +769,16 @@ function renderGuide(providerID) {
   }
   root.append(heading, section);
   replaceApp(root);
+  if (topic) positionRouteTarget(section.querySelector('[aria-current="step"]'));
 }
 
-function renderInstructionSteps(provider) {
+function renderInstructionSteps(provider, topic, topicHint) {
   const assets = new Map(
     state.data.instruction_screenshots[provider.id].map((asset) => [asset.id, asset])
   );
   const list = element('ol', {class: 'instruction-steps'});
   provider.steps.forEach((step, index) => {
+    const selected = topic && step.id === topic.step_id;
     const asset = assets.get(step.screenshot_id);
     const target = instructionLinkURL(provider.id, asset.href);
     const visual = element(
@@ -665,7 +798,10 @@ function renderInstructionSteps(provider) {
         'li',
         {
           class: 'instruction-step',
-          'data-step-index': String(index + 1)
+          'data-step-index': String(index + 1),
+          'aria-current': selected ? 'step' : undefined,
+          'data-guide-topic': selected ? topic.id : undefined,
+          tabindex: selected ? '-1' : undefined
         },
         element('span', {
           class: 'instruction-step-number',
@@ -676,6 +812,7 @@ function renderInstructionSteps(provider) {
           'div',
           {class: 'instruction-step-content'},
           element('p', {class: 'instruction-step-copy', text: step.text}),
+          selected ? element('p', {class: 'guide-topic-note', text: topicHint}) : null,
           element('a', {
             class: 'instruction-step-link',
             href: target.href,
@@ -1158,13 +1295,15 @@ function validateAppData(data) {
     if (
       provider.surface !== 'workspace' &&
       provider.surface !== 'guide' &&
-      provider.surface !== 'tool'
+      provider.surface !== 'tool' &&
+      !(provider.surface === 'format' && provider.id === CRUNCHYROLL_PROVIDER)
     ) {
       throw new Error(`provider ${provider.id} has invalid surface`);
     }
     assertString(provider.catalog_path, `provider ${provider.id} catalog_path`);
     if (![
-      ...(WORKSPACE_PROVIDER_IDS.includes(provider.id) || GUIDE_ONLY_PROVIDER_IDS.includes(provider.id) ? [`#guide/${provider.id}`] : []),
+      ...(WORKSPACE_PROVIDER_IDS.includes(provider.id) || GUIDE_ONLY_PROVIDER_IDS.includes(provider.id) ||
+        provider.id === CRUNCHYROLL_PROVIDER ? [`#guide/${provider.id}`] : []),
       '/tools/google-authenticator/',
       '/tools/password-merger/',
     ].includes(provider.catalog_path)) {
@@ -1190,8 +1329,12 @@ function validateAppData(data) {
       throw new Error(`${providerID} must be guide-only`);
     }
   });
+  const formatProvider = definitionsByID.get(CRUNCHYROLL_PROVIDER);
+  if (formatProvider?.surface !== 'format' || formatProvider.catalog_path !== `#guide/${CRUNCHYROLL_PROVIDER}`) {
+    throw new Error('Crunchyroll must have a public format guide');
+  }
   const instructionProviderIDs = data.provider_registry
-    .filter((provider) => provider.surface !== 'tool')
+    .filter((provider) => provider.surface === 'guide' || provider.surface === 'workspace')
     .map((provider) => provider.id);
   if (Object.keys(data.instruction_screenshots).length !== instructionProviderIDs.length) {
     throw new Error('instruction_screenshots must cover every provider');
@@ -1253,9 +1396,6 @@ function validateAppData(data) {
       }
       assertArray(provider.steps, `${provider.id}.steps`);
       assertArray(provider.refs, `${provider.id}.refs`);
-      if (definitionsByID.get(provider.id)?.surface !== 'tool' && !provider.steps.length) {
-        throw new Error(`${locale} ${provider.id} must have at least one instruction step`);
-      }
       if (Object.hasOwn(provider, 'images')) {
         throw new Error(`${locale} ${provider.id} uses the obsolete provider image gallery`);
       }
@@ -1266,16 +1406,28 @@ function validateAppData(data) {
       ) {
         throw new Error(`localized provider ${provider.id} contains backend workflow state`);
       }
-      if (definitionsByID.get(provider.id)?.surface === 'tool') {
+      const surface = definitionsByID.get(provider.id)?.surface;
+      if (surface === 'tool' || surface === 'format') {
         if (provider.steps.length || provider.refs.length) {
-          throw new Error(`${locale} ${provider.id} tool providers cannot contain guide steps or references`);
+          throw new Error(`${locale} ${provider.id} ${surface} providers cannot contain export steps or references`);
         }
         return;
       }
+      if (!provider.steps.length) {
+        throw new Error(`${locale} ${provider.id} must have at least one instruction step`);
+      }
       const availableScreenshotIDs = screenshotIDsByProvider.get(provider.id);
       const usedScreenshotIDs = new Set();
+      const guideStepIDs = new Set();
       provider.steps.forEach((step, index) => {
         assertObject(step, `${locale} ${provider.id} step ${index + 1}`);
+        if (step.id !== undefined) {
+          assertString(step.id, `${locale} ${provider.id} step id`);
+          if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(step.id) || guideStepIDs.has(step.id)) {
+            throw new Error(`${locale} ${provider.id} has an invalid or duplicate step id`);
+          }
+          guideStepIDs.add(step.id);
+        }
         for (const key of ['text', 'screenshot_id', 'alt']) {
           assertString(step[key], `${locale} ${provider.id} step ${index + 1} ${key}`);
           if (!step[key].trim()) {
@@ -1294,6 +1446,7 @@ function validateAppData(data) {
       }
     });
   });
+  validateCatalog(data.catalog, providerIDs, data.strings, LOCALES);
   return data;
 }
 

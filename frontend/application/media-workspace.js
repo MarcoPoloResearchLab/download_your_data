@@ -22,6 +22,7 @@ import {
 import {element} from './dom.js';
 import {MEDIA_COPY} from './media-copy.js';
 import {dashboardCharts, observeDashboardCharts} from './media-charts.js';
+import {CRUNCHYROLL_PROVIDER} from './routing.js';
 
 /** @type {import('./api.js').MediaReport|null} */
 let report = null;
@@ -67,10 +68,10 @@ const PROVIDER_NAMES = Object.freeze({
   'prime-video': 'Prime Video',
   crunchyroll: 'Crunchyroll'
 });
-const CRUNCHYROLL_HEADER = [
+export const CRUNCHYROLL_HEADER = Object.freeze([
   'history_date', 'series_or_collection', 'title',
   'crunchyroll_status', 'format', 'crunchyroll_url'
-];
+]);
 function newFilter() {
   return {
     provider: 'all',
@@ -134,7 +135,7 @@ export function clearMediaWorkspace() {
   moreOpen = false;
   aboutOpen = false;
 }
-export async function hydrateMediaWorkspace(signal, currentLocale) {
+export async function hydrateMediaWorkspace(signal, currentLocale, importProvider) {
   enabled = true;
   locale = currentLocale;
   const providers = await loadProviders(signal);
@@ -143,6 +144,7 @@ export async function hydrateMediaWorkspace(signal, currentLocale) {
   const currentReport = await getMediaReport(filter, signal);
   if (signal.aborted || !enabled) return;
   report = currentReport;
+  if (importProvider === CRUNCHYROLL_PROVIDER) uploadOpen = true;
   try {
     await advanceAnalysis(signal);
   } catch (failure) {
@@ -601,6 +603,14 @@ function renderUpload(copy) {
     multiple: true,
     disabled: busy
   });
+  const crunchyrollImport = element('button', {
+    type: 'button',
+    class: 'button',
+    disabled: busy,
+    'data-media-import': CRUNCHYROLL_PROVIDER,
+    text: `${providerName(CRUNCHYROLL_PROVIDER)} CSV`
+  });
+  crunchyrollImport.addEventListener('click', () => files.click());
   return element(
     'section',
     {class: 'panel media-upload', 'aria-label': copy.uploadTitle},
@@ -608,9 +618,14 @@ function renderUpload(copy) {
       'div',
       {class: 'media-upload-heading'},
       element('h2', {text: copy.uploadTitle}),
-      report?.sources.length
-        ? button(copy.close, 'close-upload', {class: 'button button-quiet'})
-        : null
+      element(
+        'div',
+        {class: 'page-heading-actions'},
+        crunchyrollImport,
+        report?.sources.length
+          ? button(copy.close, 'close-upload', {class: 'button button-quiet'})
+          : null
+      )
     ),
     field(copy.uploadHint, 'media-files', files),
     element(
