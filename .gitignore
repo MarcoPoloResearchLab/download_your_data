@@ -10,3 +10,6 @@
 /.mprlab/*-PLAN.md
 /_scratch/
 # END MPRLAB-GOVERNANCE
+
+# Local personal exports. Keep them out of source control.
+/assets/data/
