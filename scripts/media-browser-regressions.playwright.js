@@ -149,9 +149,9 @@ async page => {
     await page.locator('#media-title-filter').fill('Synthetic Title 01');await activities(10);
     assert(await page.locator('#media-title-filter').evaluate(node=>node===document.activeElement),'filter redraw lost keyboard focus');
   }else if(scenario==='pagination'){
-    await page.locator('[data-media-view="history"]').click();assert(await page.locator('.media-records > tbody > tr').count()===100,'first page incomplete');
-    await page.locator('[data-media-action="next"]').click();await page.waitForFunction(()=>document.querySelectorAll('.media-records > tbody > tr').length===20);
-    await release();await page.locator('.media-processing').waitFor({state:'detached'});await page.waitForFunction(()=>document.querySelectorAll('.media-records > tbody > tr').length===100);
+    await page.locator('[data-media-view="history"]').click();assert(await page.locator('[data-media-history-title]').count()===100,'first page incomplete');
+    await page.locator('[data-media-action="next"]').click();await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length===20);
+    await release();await page.locator('.media-processing').waitFor({state:'detached'});await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length===100);
     await page.locator('[data-media-view="overview"]').click();await activities(120);
     assert(await page.locator('[data-media-chart="media-types"]').innerText().then(text=>text.includes('120')),'chart totals use the page size');
   }else if(scenario==='charts'){

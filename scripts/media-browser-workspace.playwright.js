@@ -47,7 +47,7 @@ async page => {
   const download=await downloadPromise;const stream=await download.createReadStream();let csv='';for await(const chunk of stream)csv+=chunk.toString('utf8');
   assert(csv.includes('netflix,activity')&&csv.includes('prime-video,playback'),'CSV lost a service');
   const chooseView=async view=>{await page.locator(`[data-media-view="${view}"]`).click();await page.locator(`[data-media-panel="${view}"]`).waitFor();};
-  await chooseView('history');assert(await page.locator('.media-records tbody tr').count()>=2&&!await page.locator('.media-records').innerText().then(text=>text.includes('Private search words')),'automatic import includes unselected datasets');
+  await chooseView('history');assert(await page.getByText('Synthetic Film',{exact:true}).count()===1&&!await page.getByText('Private search words',{exact:true}).count(),'shared film did not group or history includes unselected datasets');
   await chooseView('overview');
   for(const locale of ['es','fr','ru','en']){await page.locator(`[data-language="${locale}"]`).click();await page.waitForFunction(locale=>document.documentElement.lang===locale,locale);assert(!await page.locator('.media-workspace').innerText().then(text=>text.includes('undefined')),'missing localized text');}
   for(const width of [1440,736,360,320]){await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),`page overflows at ${width}`);for(const name of names)assert(await page.locator(`[data-media-chart="${name}"]`).isVisible(),`${name} hidden at ${width}`);}
@@ -115,9 +115,9 @@ async page => {
   }
   page.off('request',trackGenerationCreate);
   await selectDedicatedFile('__CRUNCHYROLL_CSV__');
-  await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='4');
+  await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='6');
   await page.locator('[data-media-provider="crunchyroll"]').click();
-  await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='2');
+  await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='4');
   await page.getByText('About this report',{exact:true}).click();
   const about=await page.locator('.media-about').innerText();
   assert(about.includes('Crunchyroll history entries')&&about.includes('Prime playback records with zero or unknown duration'),'report notes misstate activity with unknown duration');
@@ -129,14 +129,80 @@ async page => {
   await selectCrunchyrollFile();
   await page.waitForFunction(()=>document.querySelector('[role="alert"]')?.textContent.includes('another tab'));
   assert(crunchyrollUploads===2,'stale replacement retried automatically');
-  assert(await page.locator('[data-media-kpi="activities"]').textContent()==='2','stale replacement lost active history');
+  assert(await page.locator('[data-media-kpi="activities"]').textContent()==='4','stale replacement lost active history');
   await page.unroute('**/api/providers/crunchyroll');
   page.off('request',trackCrunchyrollUpload);
   assert(!await page.locator('[data-media-kpi="watch-time"]').isVisible(),'Crunchyroll acquired invented watch time');
   await chooseView('history');
-  assert(await page.locator('.media-records > tbody > tr').count()===2,'Crunchyroll history lost an entry');
-  await page.locator('.media-records details').first().locator('summary').click();
-  assert(await page.locator('.media-records').innerText().then(text=>text.includes('Watched')||text.includes('15m left')),'Crunchyroll source status is missing');
+  const historyTitles=page.locator('[data-media-history-title]');
+  const series=page.locator('[data-media-history-title="series"]');
+  const movie=page.locator('[data-media-history-title="movie"]');
+  assert(await historyTitles.count()===2&&await series.count()===1&&await movie.count()===1,'Crunchyroll episodes and movie rewatches did not group into two titles');
+  assert(!await page.getByText('First Episode',{exact:true}).isVisible(),'episode is visible in collapsed history');
+  const childHistory=url=>url.pathname==='/api/viewing-history'&&url.searchParams.has('title_id');
+  await page.route(childHistory,route=>{
+    const url=new URL(route.request().url());
+    url.searchParams.set('limit','1');
+    return route.continue({url:url.href});
+  });
+  const seriesSummary=series.locator(':scope > summary');
+  await seriesSummary.press('Enter');
+  await series.getByText('Second Episode',{exact:true}).waitFor();
+  assert(!await series.getByText('First Episode',{exact:true}).isVisible(),'episode pagination did not request a bounded page');
+  await series.getByRole('button',{name:'Load more',exact:true}).click();
+  await series.getByText('First Episode',{exact:true}).waitFor({timeout:5000});
+  await page.unroute(childHistory);
+  await seriesSummary.focus();
+  const summaryBeforeRefresh=await seriesSummary.elementHandle();
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(summary=>!summary.isConnected,summaryBeforeRefresh);
+  assert(await seriesSummary.evaluate(summary=>document.activeElement===summary),'automatic refresh lost disclosure focus');
+  await movie.locator(':scope > summary').click();
+  await movie.locator('.media-records > tbody > tr').nth(1).waitFor();
+  await movie.locator('.media-records details > summary').last().click();
+  await movie.getByText('15m left',{exact:true}).waitFor();
+  assert(await series.getByText('Second Episode',{exact:true}).isVisible(),'opening the movie closed the series');
+  await page.setViewportSize({width:320,height:900});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'expanded history overflows at 320 pixels');
+  await page.setViewportSize({width:1440,height:1000});
+  await page.locator('#media-title-filter').fill('First Episode');
+  await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length===1);
+  assert(!await series.getByText('Second Episode',{exact:true}).isVisible(),'title filter kept stale episode entries');
+  await seriesSummary.click();
+  await series.getByText('First Episode',{exact:true}).waitFor();
+  assert(!await series.getByText('Second Episode',{exact:true}).isVisible(),'expanded history ignores the episode-name filter');
+  await seriesSummary.click();
+  await series.locator('.media-records').waitFor({state:'detached'});
+  const firstEpisodeRequest=url=>childHistory(url)&&url.searchParams.get('title')==='First Episode';
+  let releaseChild;
+  const blockedChild = new Promise(resolve=>{releaseChild=resolve;});
+  await page.route(firstEpisodeRequest,async route=>{
+    const response=await route.fetch();
+    await blockedChild;
+    await route.fulfill({response});
+  });
+  await seriesSummary.click();
+  await series.getByRole('status').getByText('Loading',{exact:true}).waitFor();
+  const cancelledChild=page.waitForEvent('requestfailed',{
+    predicate:request=>firstEpisodeRequest(new URL(request.url())),timeout:5000
+  });
+  const secondEpisodeReport=page.waitForResponse(response=>{
+    const url=new URL(response.url());
+    return url.pathname==='/api/viewing-history'&&!childHistory(url)&&url.searchParams.get('title')==='Second Episode';
+  });
+  await page.locator('#media-title-filter').fill('Second Episode');
+  await cancelledChild;
+  await secondEpisodeReport;
+  releaseChild();
+  await page.unroute(firstEpisodeRequest);
+  await page.locator('[data-media-history-title="series"]:not([open])').waitFor();
+  await seriesSummary.click();
+  await series.getByText('Second Episode',{exact:true}).waitFor({timeout:5000});
+  assert(!await series.getByText('First Episode',{exact:true}).isVisible(),'obsolete episode request changed the filtered history');
+  await page.locator('[data-media-action="clear-filters"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length>1);
+  await page.locator('[data-media-provider="crunchyroll"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length===2);
   const crunchyDownloadPromise=page.waitForEvent('download');
   await page.locator('[data-media-action="export"]').click();
   const crunchyDownload=await crunchyDownloadPromise;
