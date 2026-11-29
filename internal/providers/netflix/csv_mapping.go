@@ -19,9 +19,9 @@ const (
 var viewingActivitySchema = columnmapping.Schema{
 	ID: ViewingActivityDataset, Label: "Viewing activity",
 	Fields: []columnmapping.Field{
-		{ID: mappingTitle, Label: "Full viewed title", Meaning: "Select the original viewed title, including season and episode information when supplied.", Names: []string{"Title"}},
+		{ID: mappingTitle, Label: "Full viewed title", Meaning: "The particular program, movie, or episode watched, with any season and episode detail. Prefer a field naming the watched program, even if some rows are blank. A separately named series, collection, or base title belongs to base_title. Choose unmapped if only such a base title is supplied.", Names: []string{"Title"}},
 		{ID: mappingDate, Label: "Date watched", Meaning: "Select the date the user watched the title. Release and production dates do not identify viewing activity. Supported values use M/D/YY or YYYY-MM-DD.", Names: []string{"Date"}, Required: true},
-		{ID: mappingBaseTitle, Label: "Series or movie title", Meaning: "Select a separate base movie or series title. Choose unmapped if no separate base title exists.", Names: []string{"BaseTitle", "Base Title", "Base_Title"}},
+		{ID: mappingBaseTitle, Label: "Series or movie title", Meaning: "A separately supplied parent series or base movie title without episode detail. Reserve the full program or episode title for the title role. Choose unmapped when no separate base title exists.", Names: []string{"BaseTitle", "Base Title", "Base_Title"}},
 	},
 	RequiredGroups: [][]string{{mappingTitle, mappingBaseTitle}},
 }

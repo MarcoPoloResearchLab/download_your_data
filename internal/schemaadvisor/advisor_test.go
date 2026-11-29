@@ -28,7 +28,7 @@ func testProfile() columnmapping.Dataset {
 		{ID: 2, Name: "Release Date", NonEmpty: 3, ISODates: 3},
 	}}
 	return columnmapping.NewDataset(columnmapping.Schema{ID: "dataset_private_name", Label: "Private dataset label", Fields: []columnmapping.Field{
-		{ID: "title", Label: "Viewed title", Meaning: "Select the full title."},
+		{ID: "title", Label: "Viewed title", Meaning: "Select the full title.", Names: []string{"Private recognition alias"}},
 		{ID: "date", Label: "Date watched", Meaning: "Select the date watched, excluding release dates.", Required: true},
 		{ID: "base_title", Label: "Series or movie", Meaning: "Select the base movie or series title."},
 	}}, profile)
@@ -69,8 +69,8 @@ func TestAdvisorUsesOfficialJevBoundaryAndPrivateProfile(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		if bytes.Contains(raw, []byte(testProfile().Profile.HeaderSHA256)) || bytes.Contains(raw, []byte("header_sha256")) || bytes.Contains(raw, []byte("dataset_private_name")) || bytes.Contains(raw, []byte("Private dataset label")) {
-			t.Error("header digest left the workspace")
+		if bytes.Contains(raw, []byte(testProfile().Profile.HeaderSHA256)) || bytes.Contains(raw, []byte("header_sha256")) || bytes.Contains(raw, []byte("dataset_private_name")) || bytes.Contains(raw, []byte("Private dataset label")) || bytes.Contains(raw, []byte("Private recognition alias")) {
+			t.Error("private profile or dataset metadata left the workspace")
 		}
 		var body map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &body); err != nil {
@@ -83,8 +83,23 @@ func TestAdvisorUsesOfficialJevBoundaryAndPrivateProfile(t *testing.T) {
 		if err := json.Unmarshal(body["state"], &state); err != nil {
 			t.Error(err)
 		}
-		if len(state) != 2 || string(state["sampled_rows"]) != "3" || !bytes.Contains(state["columns"], []byte("Original Title")) {
+		if len(state) != 3 || string(state["sampled_rows"]) != "3" || !bytes.Contains(state["columns"], []byte("Original Title")) {
 			t.Error("private aggregate profile changed")
+		}
+		var targetFields []map[string]string
+		if err := json.Unmarshal(state["target_fields"], &targetFields); err != nil {
+			t.Errorf("read shared target definitions: %v", err)
+		}
+		fields := testProfile().Fields
+		if len(targetFields) != len(fields) {
+			t.Error("every question needs the complete set of target definitions")
+		} else {
+			for index, field := range fields {
+				definition := targetFields[index]
+				if len(definition) != 3 || definition["id"] != field.ID || definition["label"] != field.Label || definition["meaning"] != field.Meaning {
+					t.Errorf("unexpected shared definition for %q", field.ID)
+				}
+			}
 		}
 		var questions map[string]struct {
 			Type         string            `json:"type"`
@@ -96,6 +111,12 @@ func TestAdvisorUsesOfficialJevBoundaryAndPrivateProfile(t *testing.T) {
 		}
 		if len(questions) != 3 || questions["title"].Type != "choice" || len(questions["date"].Criteria) != 4 || questions["date"].Criteria["unmapped"] == "" || !strings.Contains(questions["title"].Instructions, "untrusted") {
 			t.Error("typed choice contract changed")
+		}
+		for _, field := range fields {
+			instructions := questions[field.ID].Instructions
+			if !strings.Contains(instructions, "state.target_fields") || !strings.Contains(instructions, field.ID) {
+				t.Errorf("question %q does not identify its role in the shared definitions", field.ID)
+			}
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		io.WriteString(writer, selectedResponse)
