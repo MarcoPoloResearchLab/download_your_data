@@ -17,7 +17,10 @@ import (
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/runtimeconfig"
 )
 
-const shutdownTimeout = 10 * time.Second
+const (
+	shutdownTimeout         = 10 * time.Second
+	verifyLocalTAuthCommand = "verify-local-tauth"
+)
 
 func main() {
 	applicationContext, stopSignals := signal.NotifyContext(
@@ -32,6 +35,13 @@ func main() {
 	if configError != nil {
 		logger.Error("application configuration failed", "error_type", runtimeconfig.Code(configError))
 		os.Exit(1)
+	}
+	if len(os.Args) == 2 && os.Args[1] == verifyLocalTAuthCommand {
+		if err := verifyLocalTAuthSession(applicationContext, config.Authentication(), time.Now()); err != nil {
+			logger.Error("local TAuth session verification failed", "error", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if len(os.Args) != 2 || os.Args[1] != "serve" {
 		logger.Error(
