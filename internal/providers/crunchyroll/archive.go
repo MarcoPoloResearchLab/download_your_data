@@ -90,7 +90,11 @@ type Archive struct {
 
 // Snapshot returns detached provider metadata.
 func (archive Archive) Snapshot() Snapshot {
-	result := archive.snapshot
+	return cloneSnapshot(archive.snapshot)
+}
+
+func cloneSnapshot(snapshot Snapshot) Snapshot {
+	result := snapshot
 	if result.Revision == "" {
 		result.Revision = EmptyRevision
 	}
@@ -227,12 +231,14 @@ func buildArchive(ctx context.Context, rows []sourceRow) (Archive, error) {
 			SearchTitle: row.Title,
 			Source:      media.Source{File: sourceFilename, Row: ordinal + 2, GenerationID: revision, Collection: row.Collection, Format: row.Format, Status: row.Status, URL: row.URL},
 		}
+		itemDigest := sha256.Sum256([]byte(row.watchID))
 		if row.Format == media.CrunchyrollEpisode {
-			itemDigest := sha256.Sum256([]byte(row.watchID))
 			value.SeriesTitle = row.Collection
 			value.SearchTitle = row.Collection
 			value.EpisodeTitle = row.Title
 			value.EpisodeIdentity = hex.EncodeToString(itemDigest[:])
+		} else {
+			value.TitleIdentity = hex.EncodeToString(itemDigest[:])
 		}
 		record, recordError := media.NewRecord(value)
 		if recordError != nil {

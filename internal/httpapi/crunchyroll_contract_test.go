@@ -227,6 +227,8 @@ func TestCrunchyrollHTTPRejectsCorruptPersistenceAsServerError(testContext *test
 	config := testRuntimeConfig(testContext)
 	handler := newCrunchyrollTestHandler(testContext, config)
 	server := newAuthenticatedTestServer(testContext, config, handler, defaultTestUserID)
+	importPrimeForTest(testContext, config, server.URL, syntheticPrimeArchive(testContext), []string{"viewing"})
+	importNetflixForUser(testContext, config, server.URL, defaultTestUserID)
 	url := server.URL + testCrunchyrollPath
 	snapshot := readCrunchyrollSnapshot(testContext, mutateCrunchyroll(testContext, config, url, http.MethodPut, "text/csv", "empty", crunchyrollTestCSV))
 	user, err := authentication.NewAuthenticatedUser(config.Authentication().TenantID(), defaultTestUserID)
@@ -254,6 +256,31 @@ func TestCrunchyrollHTTPRejectsCorruptPersistenceAsServerError(testContext *test
 	}
 	assertRequestError(testContext, getResponse(testContext, url), http.StatusInternalServerError, "invalid_persistence")
 	assertRequestError(testContext, mutateCrunchyroll(testContext, config, url, http.MethodPut, "text/csv", snapshot.Revision, crunchyrollTestCSV), http.StatusInternalServerError, "invalid_persistence")
+
+	historyURL := server.URL + "/api/viewing-history"
+	for _, provider := range []media.Provider{media.Netflix, media.PrimeVideo} {
+		testContext.Run(string(provider), func(testContext *testing.T) {
+			query := "?provider=" + string(provider)
+			var report media.Report
+			response := getResponse(testContext, historyURL+query)
+			if response.StatusCode != http.StatusOK {
+				testContext.Fatalf("filtered report: HTTP %d: %s", response.StatusCode, readBody(testContext, response))
+			}
+			decodeResponse(testContext, response, &report)
+			if len(report.Sources) != 1 || report.Sources[0].Provider != provider || len(report.Records) == 0 {
+				testContext.Fatal("filtered report lost its source records")
+			}
+			export := readCrunchyrollTestExport(testContext, historyURL+"/export"+query)
+			if len(export) != len(report.Records) || export[0]["provider"] != string(provider) {
+				testContext.Fatal("filtered export lost its source records")
+			}
+		})
+	}
+	for _, path := range []string{"", "/export"} {
+		for _, query := range []string{"", "?provider=crunchyroll"} {
+			assertRequestError(testContext, getResponse(testContext, historyURL+path+query), http.StatusInternalServerError, "invalid_persistence")
+		}
+	}
 }
 
 func newCrunchyrollTestHandler(testContext *testing.T, config runtimeconfig.Config) *applicationHandler {

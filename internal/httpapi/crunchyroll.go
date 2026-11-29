@@ -26,6 +26,7 @@ const (
 var crunchyrollRevisionPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func registerCrunchyrollRoutes(routes *http.ServeMux, config runtimeconfig.Config, logger *slog.Logger) {
+	summaries := crunchyroll.NewSummaryReader()
 	withRoot := func(operation func(privatepath.Root, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(writer http.ResponseWriter, request *http.Request) {
 			if err := requireQueryKeys(request, nil); err != nil {
@@ -46,12 +47,12 @@ func registerCrunchyrollRoutes(routes *http.ServeMux, config runtimeconfig.Confi
 		}
 	}
 	routes.HandleFunc("GET "+crunchyrollProviderPath, withRoot(func(root privatepath.Root, writer http.ResponseWriter, request *http.Request) {
-		archive, err := crunchyroll.Read(request.Context(), root)
+		snapshot, err := summaries.Read(request.Context(), root)
 		if err != nil {
 			writeCrunchyrollError(writer, logger, err)
 			return
 		}
-		writeCrunchyrollSnapshot(writer, logger, archive.Snapshot())
+		writeCrunchyrollSnapshot(writer, logger, snapshot)
 	}))
 	routes.HandleFunc("PUT "+crunchyrollProviderPath, withRoot(func(root privatepath.Root, writer http.ResponseWriter, request *http.Request) {
 		expected, ok := readCrunchyrollPrecondition(writer, request)

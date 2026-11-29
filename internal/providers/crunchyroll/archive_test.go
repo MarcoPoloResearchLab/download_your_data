@@ -93,6 +93,41 @@ func TestParseQuotedTextFormatsAndChangedSourceIdentity(testContext *testing.T) 
 	}
 }
 
+func TestStandaloneTitlesUseWatchIdentity(testContext *testing.T) {
+	for _, format := range []string{media.CrunchyrollMovie, media.CrunchyrollTheatricalSpecial} {
+		testContext.Run(format, func(testContext *testing.T) {
+			original := strings.Replace(testMovie, ",Movie,", ","+format+",", 1)
+			distinct := strings.Replace(original, "DEF456UVW", "DEF456UVX", 1)
+			renamed := strings.Replace(original, "Synthetic Movie", "Renamed Movie", 1)
+			archive := parseForTest(testContext, testHeader+original+distinct+renamed)
+			records := archive.Records()
+			if records[0].Snapshot().TitleIdentity == records[1].Snapshot().TitleIdentity {
+				testContext.Fatal("distinct watch IDs with the same display title were merged")
+			}
+			if records[0].Snapshot().TitleIdentity != records[2].Snapshot().TitleIdentity {
+				testContext.Fatal("renaming the same watch ID created another title identity")
+			}
+			filter, err := media.NewFilter("crunchyroll", "UTC", "", "", "", "all", "all", "", "all")
+			if err != nil {
+				testContext.Fatal(err)
+			}
+			report, err := media.Build(records, filter, "", "", 0)
+			if err != nil || report.Overview.UniqueTitleCount != 2 || report.Overview.ActivityCount != 3 {
+				testContext.Fatalf("standalone report lost source title identity or history entries: %+v, %v", report.Overview, err)
+			}
+		})
+	}
+}
+
+func TestEpisodesKeepCollectionGrouping(testContext *testing.T) {
+	second := strings.Replace(strings.Replace(testEpisode, "ABC123XYZ", "ABC123XYA", 1), ",Pilot,", ",Another Episode,", 1)
+	archive := parseForTest(testContext, testHeader+testEpisode+second)
+	records := archive.Records()
+	if records[0].Snapshot().TitleIdentity != records[1].Snapshot().TitleIdentity || records[0].Snapshot().EpisodeIdentity == records[1].Snapshot().EpisodeIdentity {
+		testContext.Fatal("episode watch IDs changed collection grouping or merged distinct episodes")
+	}
+}
+
 func TestParseRejectsInvalidCSV(testContext *testing.T) {
 	cases := map[string]string{
 		"empty":              "",

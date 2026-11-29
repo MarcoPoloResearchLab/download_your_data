@@ -91,6 +91,11 @@ func NewFilter(provider, timezone, start, end, title, kind, matchStatus, titleID
 
 var titleIDPattern = regexp.MustCompile(`^(tmdb:(movie|series):[1-9][0-9]{0,18}|(netflix|prime-video|crunchyroll):[a-f0-9]{64})$`)
 
+// IncludesProvider reports whether the provider belongs to the filtered report.
+func (filter Filter) IncludesProvider(provider Provider) bool {
+	return filter.Provider == "all" || filter.Provider == string(provider)
+}
+
 // Count is one named categorical count.
 type Count struct {
 	Label string `json:"label"`
@@ -193,7 +198,7 @@ func FilterRecords(records []Record, filter Filter) []Record {
 	result := []Record{}
 	for _, record := range records {
 		value := record.Snapshot()
-		if filter.Provider != "all" && string(value.Provider) != filter.Provider {
+		if !filter.IncludesProvider(value.Provider) {
 			continue
 		}
 		if value.DatePrecision == Timestamp {
