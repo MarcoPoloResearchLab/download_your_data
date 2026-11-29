@@ -3,6 +3,8 @@
 The private dashboard combines Netflix, Prime Video, and Crunchyroll viewing history.
 Open `#app/viewing-history` after shared authentication.
 The workspace provides Overview and History views.
+History shows one expandable row per title, ordered by the most recent matching entry.
+Open a series to see episode names and their viewing entries. Open a movie to see its viewing entries and source details.
 File management and source details use expandable controls.
 Select all services or one service with the same date and title filters.
 
@@ -167,7 +169,7 @@ Mutations require the current Origin and CSRF authorization.
 | `GET` | `/api/providers/crunchyroll` | Current revision and active generation summary |
 | `PUT` | `/api/providers/crunchyroll` | Atomic replacement with a validated `text/csv` upload |
 | `DELETE` | `/api/providers/crunchyroll` | Provider deletion with `delete-crunchyroll-provider` confirmation |
-| `GET` | `/api/viewing-history` | Filtered report with separate activity and title cursors |
+| `GET` | `/api/viewing-history` | Filtered report with separate activity and History title cursors |
 | `GET` | `/api/viewing-history/export` | Complete filtered CSV |
 
 Crunchyroll GET and PUT return the current revision and a strong ETag. Use that quoted ETag in `If-Match` for replacement or deletion. The empty provider has revision `empty`.
@@ -178,11 +180,15 @@ Report filters are `provider`, `timezone`, `start_date`, `end_date`, `title`, `t
 Provider-filtered reports and CSV exports read only the selected provider. If Crunchyroll history is unavailable, the workspace shows a service error and users can still select Netflix or Prime Video.
 `limit` defaults to 100 and has a maximum of 200.
 Activities use descending display dates and timestamps, then ascending source identities.
-Titles use descending activity counts, then ascending title identities.
+The `titles` collection groups all filtered records by title identity before pagination. Each record with an unavailable title gets its own group.
+Each group follows the order of its latest activity and supplies that activity's display date in `latest_date`.
+The `activities` count on a History title includes each matching source entry, including repeated viewing entries. Overview and its top titles use the consumption rules.
+The browser paginates History titles with `titles_cursor`. It loads a group's entries with `title_id`, the same report filters, and the separate activity cursor.
+Expanded entries show the episode name when the source or analysis provides one. Otherwise they show the source title.
 Cursors bind to the collection, active source revision, and filters.
 A cursor for a previous source revision returns HTTP 409 with `stale_cursor`.
 Malformed cursors and cursors for different filters or collections return HTTP 400 with `invalid_query`.
-The browser removes both cursors when an active generation changes.
+The browser resets the title page and discards expanded entries when an active generation changes.
 After `stale_cursor`, the browser retrieves provider state and the first report page.
 Measures describe the complete filtered data rather than one page.
 
@@ -204,7 +210,7 @@ Local acceptance does not establish publication or production availability.
 
 ## Dashboard Datasets
 
-The current report identity is `viewing-history-report-v2`.
+The current report identity is `viewing-history-report-v3`.
 The API and browser accept this identity only.
 The provider enum includes `crunchyroll`. Crunchyroll records include optional shared source fields `collection`, `format`, `status`, and `url`.
 All chart datasets describe complete filtered consumption activity before pagination.
