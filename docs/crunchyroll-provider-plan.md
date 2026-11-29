@@ -32,7 +32,7 @@ This supports one-time delegated acquisition with user verification. The user ca
 
 ## Archive Import
 
-Select the CSV in the shared file picker. The workspace detects the six-column header, validates the file, and adds its rows to the Crunchyroll source. Select **Crunchyroll** to filter the timeline and CSV export. The file picker replaces the active Crunchyroll snapshot, and data management provides independent deletion.
+In **Find your data**, open the Crunchyroll **CSV format** help to check the captured file. When signed in, select **Import CSV** on the Crunchyroll card to open the uploader in **Viewing history**. Select **Crunchyroll CSV** and choose the captured file. The workspace detects the six-column header, validates the file, and adds its rows to the Crunchyroll source. Select **Crunchyroll** to filter the timeline and CSV export. The file picker replaces the active Crunchyroll snapshot, and data management provides independent deletion.
 
 The current source represents the supplied snapshot. The workspace displays its covered dates with the history-only counting unit. Each row retains the source collection, item format, status, and watch link. The import stores the validated structured rows in the signed-in user's workspace.
 
