@@ -96,18 +96,31 @@ async page => {
     document.activeElement?.textContent === 'Crunchyroll CSV'
   );
   assert(await page.locator('.media-upload').isVisible(), 'catalog Crunchyroll import opens the upload panel with existing sources');
-  const [crunchyrollFileChooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    crunchyrollImport.press('Enter')
-  ]);
-  await crunchyrollFileChooser.setFiles({
-    name: 'crunchyroll.csv',
-    mimeType: 'text/csv',
-    buffer: Buffer.from(crunchyrollCSV, 'utf8')
-  });
+  const selectDedicatedFile=async file=>{
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),crunchyrollImport.press('Enter')]);
+    await chooser.setFiles(file);
+    return chooser.element();
+  };
+  const generationCreates=[];
+  const trackGenerationCreate=request=>{
+    if(request.method()==='POST'&&/\/api\/providers\/(netflix|prime-video)\/generations$/.test(request.url()))
+      generationCreates.push(request.url());
+  };
+  page.on('request',trackGenerationCreate);
+  for(const otherFile of ['__VIEWING_CSV__','__PRIME_ZIP__']){
+    const picker=await selectDedicatedFile(otherFile);
+    await page.getByText('Choose a Crunchyroll viewing history CSV.',{exact:true}).waitFor({timeout:5000});
+    assert(await picker.getAttribute('accept')==='.csv,text/csv','the dedicated picker offers files from other providers');
+    assert(generationCreates.length===0&&crunchyrollUploads===0,'the Crunchyroll picker started a replacement for a different file');
+  }
+  page.off('request',trackGenerationCreate);
+  await selectDedicatedFile('__CRUNCHYROLL_CSV__');
   await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='4');
   await page.locator('[data-media-provider="crunchyroll"]').click();
   await page.waitForFunction(()=>document.querySelector('[data-media-kpi="activities"]')?.textContent==='2');
+  await page.getByText('About this report',{exact:true}).click();
+  const about=await page.locator('.media-about').innerText();
+  assert(about.includes('Crunchyroll history entries')&&about.includes('Prime playback records with zero or unknown duration'),'report notes misstate activity with unknown duration');
   await page.route('**/api/providers/crunchyroll',async route=>{
     if(route.request().method()==='PUT')await route.fulfill({status:412,contentType:'application/json',body:'{"error":{"code":"precondition_failed"}}'});
     else await route.continue();

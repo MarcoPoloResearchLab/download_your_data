@@ -35,7 +35,91 @@ async page => {
   }
   await page.locator('[data-media-action="add-files"]').click();await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');await activities(120);
   const release=()=>page.evaluate(async baseURL=>{const response=await fetch(`${baseURL}/fixture/release-enrichment`);if(!response.ok)throw new Error('fixture release failed');},baseURL);
-  if(scenario==='chart-inspection'){
+  if(scenario==='cancel-upload'){
+    await release();
+    await page.locator('.media-processing').waitFor({state:'detached'});
+    const primeURL=`${baseURL}/api/providers/prime-video`;
+    const snapshot=async()=>((await page.request.get(primeURL)).json());
+    const active=(await snapshot()).active_generation.id;
+    for(const cancelDuring of ['archive','create']){
+      const endpoint=cancelDuring==='archive'?`${primeURL}/generations/*/archive`:`${primeURL}/generations`;
+      let releaseUpload, reachedUpload;
+      const unblock=new Promise(resolve=>{releaseUpload=resolve;});
+      const reached=new Promise(resolve=>{reachedUpload=resolve;});
+      await page.route(endpoint, async route=>{
+        if(cancelDuring==='create'){
+          const response=await route.fetch();
+          reachedUpload((await response.json()).generation.id);
+          await unblock;
+          await route.fulfill({response});
+        }else{
+          reachedUpload(route.request().url().split('/').at(-2));
+          await unblock;
+          await route.abort();
+        }
+      });
+      await page.locator('[data-media-action="add-files"]').click();
+      await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');
+      const id=await reached;
+      const deleted=page.waitForResponse(response=>response.url()===`${primeURL}/generations/${id}`&&response.request().method()==='DELETE',{timeout:5000});
+      await page.locator('[data-media-action="cancel-upload"]').click();
+      releaseUpload();
+      assert((await deleted).status()===204,`cancel during ${cancelDuring} did not clear the pending generation`);
+      await page.unroute(endpoint);
+      await page.locator('.media-processing').waitFor({state:'detached'});
+      const current=await snapshot();
+      assert(!current.building_generation&&current.active_generation.id===active,`cancel during ${cancelDuring} changed the active history or left a generation pending`);
+    }
+    const accepted=page.waitForResponse(response=>response.url().startsWith(`${primeURL}/generations/`)&&response.url().endsWith('/archive')&&response.request().method()==='PUT');
+    await page.locator('[data-media-action="add-files"]').click();
+    await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');
+    assert((await accepted).status()===200,'a new transfer is blocked after cancellation');
+  }else if(scenario==='crunchyroll-refresh'){
+    await release();
+    await page.locator('.media-processing').waitFor({state:'detached'});
+    const capabilities=await (await page.request.get(`${baseURL}/api/capabilities`)).json();
+    const crunchyrollURL=`${baseURL}/api/providers/crunchyroll`;
+    const header='history_date,series_or_collection,title,crunchyroll_status,format,crunchyroll_url\n';
+    const first='2026-02-03,Synthetic Collection,Synthetic Special,Watched,Theatrical special,https://www.crunchyroll.com/watch/G00000001\n';
+    const second='2026-02-04,Synthetic Collection,Synthetic Movie,Watched,Movie,https://www.crunchyroll.com/watch/G00000002\n';
+    const replace=async (revision,data)=>{
+      const response=await page.request.put(crunchyrollURL,{data,headers:{Origin:baseURL,'X-CSRF-Token':capabilities.csrf_token,'If-Match':JSON.stringify(revision),'Content-Type':'text/csv'}});
+      assert(response.status()===200,'out-of-band Crunchyroll replacement failed');
+      return (await response.json()).revision;
+    };
+    const revision=await replace('empty',header+first);
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await activities(121);
+    await page.context().setOffline(true);
+    await replace(revision,header+first+second);
+    await page.context().setOffline(false);
+    await activities(122);
+    await page.locator('[data-media-action="manage-files"]').click();
+    await page.locator('[data-media-action="delete-crunchyroll"]').click();
+    await page.locator('[data-media-confirm="true"]').click();
+    await activities(120);
+    assert((await (await page.request.get(crunchyrollURL)).json()).revision==='empty','deletion after reconnect used a stale revision');
+  }else if(scenario==='crunchyroll-unavailable'){
+    await release();
+    await page.locator('.media-processing').waitFor({state:'detached'});
+    const corrupt=route=>route.fulfill({status:500,json:{error:{code:'invalid_persistence'}}});
+    await page.route(`${baseURL}/api/providers/crunchyroll`,corrupt);
+    await page.route(`${baseURL}/api/viewing-history?*`,route=>{
+      const provider=route.request().url().match(/[?&]provider=([^&]+)/)?.[1];
+      return !provider||provider==='all'||provider==='crunchyroll'?corrupt(route):route.continue();
+    });
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>window.MPRUI?.testing);
+    await page.evaluate(()=>window.MPRUI.testing.authenticate(document.querySelector('#app-header'),{user_id:'browser-media-user',user_email:'browser@example.invalid',user_display_name:'Media contract'}));
+    await page.getByText('Crunchyroll history is unavailable.',{exact:true}).waitFor({timeout:5000});
+    await page.locator('[data-media-provider="prime-video"]').click();
+    await activities(120);
+    const exported=page.waitForResponse(response=>response.url().includes('/api/viewing-history/export?'));
+    await page.locator('[data-media-action="export"]').click();
+    const csv=await exported;
+    assert(csv.status()===200&&(await csv.text()).includes('prime-video,playback'),'Crunchyroll failure blocked Prime CSV export');
+    assert(await page.getByText('Crunchyroll history is unavailable.',{exact:true}).isVisible(),'Crunchyroll failure disappeared from the workspace');
+  }else if(scenario==='chart-inspection'){
     await release();await page.locator('.media-processing').waitFor({state:'detached'});
     const inspect=async(name,fraction)=>{
       await page.mouse.move(0,0);

@@ -335,6 +335,8 @@ wait_for_front_door() {
 
   verify_tauth_endpoint "${tauth_origin}/auth/session" 204
   verify_tauth_endpoint "${tauth_origin}/me" 401
+  "${binary_path}" verify-local-tauth ||
+    fail "verify the session signing key and cookie names for TAuth tenant ${DOWNLOAD_YOUR_DATA_TAUTH_TENANT_ID} in ${local_environment_path}"
 
   browser_config="$(
     curl --fail --silent --show-error --max-time 2 \

@@ -44,6 +44,8 @@ readonly tauth_runtime="${tauth_root}/.cache/tauth-local"
 readonly tauth_health_file="${working_directory}/tauth.healthy"
 readonly tauth_start_log="${working_directory}/tauth-start.log"
 readonly signing_key="synthetic-local-tauth-signing-key-at-least-32-bytes"
+readonly session_cookie="app_session_dyd_test"
+readonly refresh_cookie="app_refresh_dyd_test"
 readonly real_curl="$(command -v curl)"
 
 export PATH="${repository_root}/scripts/test-fixtures/local-stack:${PATH}"
@@ -58,6 +60,9 @@ export DOWNLOAD_YOUR_DATA_TEST_TAUTH_START_LOG="${tauth_start_log}"
 export DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_ROOT="${tauth_root}"
 export DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_ORIGIN="${base_url}"
 export DOWNLOAD_YOUR_DATA_TEST_TAUTH_EXPECTED_TENANT="download-your-data-test"
+export DOWNLOAD_YOUR_DATA_TEST_TAUTH_SIGNING_KEY="${signing_key}"
+export DOWNLOAD_YOUR_DATA_TEST_TAUTH_SESSION_COOKIE="${session_cookie}"
+export DOWNLOAD_YOUR_DATA_TEST_TAUTH_REFRESH_COOKIE="${refresh_cookie}"
 export DOWNLOAD_YOUR_DATA_TEST_REAL_CURL="${real_curl}"
 
 curl() {
@@ -132,8 +137,8 @@ grep -F "/=\${DOWNLOAD_YOUR_DATA_LOCAL_APP_UPSTREAM-}" \
     "DOWNLOAD_YOUR_DATA_TAUTH_TENANT_ID=download-your-data-test" \
     "DOWNLOAD_YOUR_DATA_TAUTH_JWT_SIGNING_KEY=${signing_key}" \
     "DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT=${tauth_root}" \
-    "DOWNLOAD_YOUR_DATA_TAUTH_SESSION_COOKIE_NAME=app_session_dyd_test" \
-    "DOWNLOAD_YOUR_DATA_TAUTH_REFRESH_COOKIE_NAME=app_refresh_dyd_test" \
+    "DOWNLOAD_YOUR_DATA_TAUTH_SESSION_COOKIE_NAME=${session_cookie}" \
+    "DOWNLOAD_YOUR_DATA_TAUTH_REFRESH_COOKIE_NAME=${refresh_cookie}" \
     "DOWNLOAD_YOUR_DATA_GOOGLE_CLIENT_ID=\$(touch ${environment_execution_sentinel}).apps.googleusercontent.com"
 } >"${local_environment}"
 
@@ -371,6 +376,31 @@ if curl --fail --silent "${base_url}/api/health" >/dev/null 2>&1; then
   echo "local server remained reachable after down" >&2
   exit 1
 fi
+
+for variable in JWT_SIGNING_KEY SESSION_COOKIE_NAME REFRESH_COOKIE_NAME; do
+  mismatched_environment="${working_directory}/mismatched-${variable}.env"
+  sed "s/^DOWNLOAD_YOUR_DATA_TAUTH_${variable}=.*/DOWNLOAD_YOUR_DATA_TAUTH_${variable}=stale_configuration_value_at_least_32_bytes/" \
+    "${local_environment}" >"${mismatched_environment}"
+  "${lifecycle_script}" up "${binary_path}" "${state_directory}" \
+    "${mismatched_environment}" >"${server_log}" 2>&1 &
+  server_wrapper_pid="$!"
+  for _ in $(seq 1 100); do
+    if grep -Fq 'Local stack ready at' "${server_log}"; then
+      echo "local startup reported readiness with a mismatched TAuth ${variable}" >&2
+      exit 1
+    fi
+    if ! kill -0 "${server_wrapper_pid}" >/dev/null 2>&1; then break; fi
+    sleep 0.1
+  done
+  if kill -0 "${server_wrapper_pid}" >/dev/null 2>&1 || wait "${server_wrapper_pid}"; then
+    echo "local startup did not reject a mismatched TAuth ${variable}" >&2
+    exit 1
+  fi
+  server_wrapper_pid=""
+  grep -Fq 'session signing key and cookie names' "${server_log}"
+  [[ ! -e "${state_file}" && ! -e "${gateway_pid_file}" ]]
+  [[ -f "${tauth_health_file}" ]]
+done
 
 rm -f "${local_environment}"
 "${lifecycle_script}" down "${binary_path}" "${state_directory}" \
