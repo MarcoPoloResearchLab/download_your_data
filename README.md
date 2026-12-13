@@ -206,6 +206,9 @@ contracts, matcher evaluation, local lifecycle checks, asset validation,
 Linux/AMD64 Pages and API artifact smoke checks, and real-browser
 public/authenticated workflows.
 
+GitHub Actions runs the unit suite with `make test` for every pull request
+and every push to `master`.
+
 ## Release and deployment
 
 The repository owns one permanent versionless selected manifest.
