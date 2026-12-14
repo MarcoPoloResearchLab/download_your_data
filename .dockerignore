@@ -10,3 +10,4 @@ tools/password-merger
 
 # Local personal exports. Keep them out of build contexts.
 assets/data
+**/.DS_Store
