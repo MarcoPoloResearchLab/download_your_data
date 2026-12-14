@@ -26,7 +26,7 @@ The broader suite exposed shared header overflow after Google startup failure be
 The final B069 candidate includes the shared B068 error-state correction.
 Final B069 native CI passed, including Go tests, static checks, lifecycle checks, production artifacts, and browser suites.
 The final validation log is `/tmp/dyd-i017-b069-ci.log`.
-The repository has no hosted workflow. Local CI supplies the required source validation.
+Local CI supplies the required source validation. GitHub Actions runs only the unit suite.
 
 ## Publication Gates
 
