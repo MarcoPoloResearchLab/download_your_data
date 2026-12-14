@@ -61,16 +61,16 @@ The importer rejects unsafe paths, duplicate entries, and invalid source values.
 
 ## Field mapping
 
-An unfamiliar or ambiguous layout opens a review beside the provider's download instructions. The review lists every dataset that needs a mapping, identifies its required fields, and preselects unambiguous name matches. Confirm the mappings together to continue import. Prime Video maps each archive CSV once. Playback details use the viewing CSV's mapping.
+An unfamiliar or ambiguous layout opens a review beside the provider's download instructions. The review lists every dataset that needs a mapping, identifies its required fields, and preselects unambiguous name matches. Confirm the mappings together to continue import. Prime Video also opens review when a viewing CSV has unfamiliar columns and its playback duration, material type, or deletion field has no name match. Playback details use the viewing CSV's mapping.
 
-Select **Suggest with Jev** on a dataset to request editable assignments. LLM Proxy sends target-field instructions, source field names, and counts from up to 128 sampled records. Row values, archive filenames, and workspace identifiers stay in the private workspace. You can assign the fields directly and proceed without a suggestion.
+Check that the listed values are field names before selecting **Suggest with Jev** for a dataset. For a CSV, verify that the first record is its header. LLM Proxy sends target-field instructions, confirmed field names, and counts from up to 128 sampled records. Row values, archive filenames, and workspace identifiers stay in the private workspace. You can assign fields manually without sending names to Jev.
 
-The pending review remains available after restart. Confirmation binds the selections to the staged source, validates all records, and applies the provider's normal activation rules. The current report remains available during review. Cancel removes the staged upload.
+The pending review remains available after restart. Confirmation binds the selections to the staged source, validates all records, and applies the provider's normal activation rules. The current report remains available during review. A review listing reads the last committed state while the writer processes a change. The next import mutation settles any completed review left by an interrupted write. Cancel removes the staged upload.
 
 | Method and path | Contract |
 | --- | --- |
 | `GET /api/import-reviews` | Lists pending reviews and suggestion availability. Use `provider` to restrict the list to one source. |
-| `POST /api/import-reviews/{provider}/{id}/mapping-suggestions` | Requests a suggestion for `dataset_id`. Returns `mapping` with field IDs assigned to column numbers or `null`. |
+| `POST /api/import-reviews/{provider}/{id}/mapping-suggestions` | Requests a suggestion for `dataset_id` with `field_names_confirmed` set to `true`. Returns `mapping` with field IDs assigned to column numbers or `null`. Missing or false confirmation returns `422` with `field_names_confirmation_required`. |
 | `PUT /api/import-reviews/{provider}/{id}/column-mapping` | Accepts `datasets`, keyed by dataset ID. Each dataset maps fields to column numbers or `null`. Returns `202` with `accepted`. |
 | `DELETE /api/import-reviews/{provider}/{id}` | Cancels the pending review. Returns `204`. |
 
@@ -219,7 +219,7 @@ Activities use descending display dates and timestamps, then ascending source id
 The `titles` collection groups all filtered records by title identity before pagination. Each record with an unavailable title gets its own group.
 Each group follows the order of its latest activity and supplies that activity's display date in `latest_date`.
 The `activities` count on a History title includes each matching source entry, including repeated viewing entries. Overview and its top titles use the consumption rules.
-The browser paginates History titles with `titles_cursor`. It loads a group's entries with `title_id`, the same report filters, and the separate activity cursor.
+The browser paginates History titles with `titles_cursor`. It loads a group's entries with `title_id`, the current report filters, and the separate activity cursor. A provider-specific title reads only its provider and checks the generation against the parent report. An accepted cross-provider title uses the report's provider scope and revision.
 Expanded entries show the episode name when the source or analysis provides one. Otherwise they show the source title.
 Cursors bind to the collection, active source revision, and filters.
 A cursor for a previous source revision returns HTTP 409 with `stale_cursor`.
