@@ -98,18 +98,18 @@ validate-provider-icons:
 validate-tool-screenshots:
 	$(GO) test ./frontend -run '^TestToolScreenshotContract$$' -count=1
 
-MPRLAB_GATEWAY_EXECUTABLE ?= mprlab-gateway
+FWD_EXECUTABLE ?= fwd
 
 release publish deploy:
 	@set -eu; \
 	exec </dev/null; export CI=1; \
 	application_root="$$(git rev-parse --show-toplevel)"; \
-	if ! command -v "$(MPRLAB_GATEWAY_EXECUTABLE)" >/dev/null 2>&1; then \
+	if ! command -v "$(FWD_EXECUTABLE)" >/dev/null 2>&1; then \
 		printf 'Gateway runtime is unavailable: %s. Install a released runtime and add its command directory to PATH.\n' \
-			"$(MPRLAB_GATEWAY_EXECUTABLE)" >&2; \
+			"$(FWD_EXECUTABLE)" >&2; \
 		exit 2; \
 	fi; \
-	exec "$(MPRLAB_GATEWAY_EXECUTABLE)" "$@" --app-root "$${application_root}"
+	exec "$(FWD_EXECUTABLE)" "$@" --app-root "$${application_root}"
 
 .PHONY: test-installed-gateway
 test-installed-gateway:
