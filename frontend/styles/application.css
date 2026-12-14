@@ -1838,6 +1838,13 @@ code {
   max-height: 20rem;
 }
 
+.media-mapping-consent {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-block: 12px;
+}
+
 .media-column-mapping .page-heading-actions {
   justify-content: flex-start;
   margin-top: 16px;

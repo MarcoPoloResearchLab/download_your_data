@@ -494,9 +494,11 @@ function importReviewPath(review) {
   return `${IMPORT_REVIEWS_PATH}/${encodeURIComponent(review.provider)}/${encodeURIComponent(review.id)}`;
 }
 
-/** @param {ImportReview} review @param {ImportDataset} dataset @returns {Promise<ImportMapping>} */
-export async function getImportMappingSuggestions(review, dataset, signal) {
-  const payload = await mutateJSON(`${importReviewPath(review)}/mapping-suggestions`, 'POST', {dataset_id: dataset.id}, signal);
+/** @param {ImportReview} review @param {ImportDataset} dataset @param {boolean} fieldNamesConfirmed @returns {Promise<ImportMapping>} */
+export async function getImportMappingSuggestions(review, dataset, fieldNamesConfirmed, signal) {
+  const payload = await mutateJSON(`${importReviewPath(review)}/mapping-suggestions`, 'POST', {
+    dataset_id: dataset.id, field_names_confirmed: fieldNamesConfirmed
+  }, signal);
   assertObject(payload, 'import mapping suggestions');
   return validateImportMapping(payload.mapping, dataset.fields, dataset.profile, false);
 }

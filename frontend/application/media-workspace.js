@@ -63,7 +63,7 @@ let locale = 'en';
 let importSource;
 let localImportID = '';
 /** @typedef {{kind:'idle'}|{kind:'suggesting',datasetID:string}|{kind:'confirming'}|{kind:'cancelling'}} MappingOperation */
-/** @typedef {{review:import('./api.js').ImportReview,datasets:Record<string,import('./api.js').ImportMapping>,operation:MappingOperation,error:{key:'mappingSuggestionFailed'|'mappingImportFailed'|'mappingCancelFailed',datasetID?:string}|null}} MappingDraft */
+/** @typedef {{review:import('./api.js').ImportReview,datasets:Record<string,import('./api.js').ImportMapping>,confirmedFieldNames:Set<string>,operation:MappingOperation,error:{key:'mappingSuggestionFailed'|'mappingImportFailed'|'mappingCancelFailed',datasetID?:string}|null}} MappingDraft */
 /** @type {Map<string,MappingDraft>} */
 const mappingDrafts = new Map();
 /** @type {Map<string,AbortController>} */
@@ -154,6 +154,7 @@ function updateProviders([nextPrime, nextNetflix, nextCrunchyroll, nextYouTube, 
     else mappingDrafts.set(key, {
       review,
       datasets: Object.fromEntries(review.datasets.map(dataset => [dataset.id, {...dataset.defaults}])),
+      confirmedFieldNames: new Set(),
       operation: {kind: 'idle'}, error: null
     });
   }
@@ -253,11 +254,12 @@ export async function hydrateMediaWorkspace(signal, currentLocale, importProvide
   schedulePoll();
 }
 function running() {
+  const netflixPending = netflix?.building_generation;
   return Boolean(
     (prime?.building_generation && !reviewForProvider('prime-video') &&
       prime.building_generation.state !== 'failed') ||
-      (netflix?.building_generation &&
-        !['failed', 'awaiting_mapping'].includes(netflix.building_generation.state))
+      (netflixPending && netflixPending.state !== 'failed' &&
+        (netflixPending.state !== 'awaiting_mapping' || reviewForProvider('netflix')?.review.id !== netflixPending.id))
   );
 }
 function schedulePoll() {
@@ -747,6 +749,11 @@ export function renderMediaWorkspace(common, currentLocale, onRender, importProv
       draft.error = null;
       redraw();
       document.getElementById(target.id)?.focus({preventScroll: true});
+    } else if (draft && target.hasAttribute('data-media-mapping-consent')) {
+      const datasetID = target.getAttribute('data-media-mapping-consent');
+      if (target.checked) draft.confirmedFieldNames.add(datasetID);
+      else draft.confirmedFieldNames.delete(datasetID);
+      redraw();
     } else if (importProvider && target.id === MEDIA_FILE_INPUT && target.files?.length) {
       void uploadFile(target.files[0], importProvider).catch(showError);
     } else if (target.matches('select[data-media-filter]')) {
@@ -837,10 +844,22 @@ function renderImportMapping(draft, copy) {
       ]), 'media-mapping-profile'
     ));
     if (draft.error?.datasetID === dataset.id) group.append(element('p', {role: 'alert', text: copy[draft.error.key]}));
-    if (mappingSuggestions) group.append(mappingButton(
-      draft.operation.kind === 'suggesting' && draft.operation.datasetID === dataset.id ? copy.loading : copy.mappingSuggest,
-      'suggest', {id: `${datasetPrefix}-suggest`, 'data-media-dataset': dataset.id, disabled: working}
-    ));
+    if (mappingSuggestions) {
+      const confirmed = draft.confirmedFieldNames.has(dataset.id);
+      group.append(
+        element('label', {class: 'media-mapping-consent'},
+          element('input', {
+            id: `${datasetPrefix}-field-names`, type: 'checkbox',
+            'data-media-mapping-consent': dataset.id, checked: confirmed, disabled: working
+          }),
+          element('span', {text: copy.mappingConfirmFieldNames})
+        ),
+        mappingButton(
+          draft.operation.kind === 'suggesting' && draft.operation.datasetID === dataset.id ? copy.loading : copy.mappingSuggest,
+          'suggest', {id: `${datasetPrefix}-suggest`, 'data-media-dataset': dataset.id, disabled: working || !confirmed}
+        )
+      );
+    }
     panel.append(group);
   }
   if (draft.error && !draft.error.datasetID) panel.append(element('p', {role: 'alert', text: copy[draft.error.key]}));
@@ -860,6 +879,8 @@ function mappingButton(text, action, attributes) {
 async function performMapping(action, key, datasetID) {
   const draft = mappingDrafts.get(key);
   if (!draft || (action !== 'cancel' && draft.operation.kind !== 'idle') || (action === 'confirm' && !validMapping(draft))) return;
+  const fieldNamesConfirmed = draft.confirmedFieldNames.has(datasetID);
+  if (action === 'suggest' && !fieldNamesConfirmed) return;
   const focusID = document.activeElement?.id || '';
   mappingRequests.get(key)?.abort();
   const request = new AbortController();
@@ -871,7 +892,7 @@ async function performMapping(action, key, datasetID) {
   try {
     if (action === 'suggest') {
       const dataset = draft.review.datasets.find(value => value.id === datasetID);
-      const values = await getImportMappingSuggestions(draft.review, dataset, request.signal);
+      const values = await getImportMappingSuggestions(draft.review, dataset, fieldNamesConfirmed, request.signal);
       if (!request.signal.aborted) draft.datasets[datasetID] = values;
     } else {
       if (action === 'confirm') await setImportColumnMapping(draft.review, draft.datasets, request.signal);
@@ -1111,9 +1132,16 @@ async function loadHistoryEntries(titleID, entries, currentReport) {
   entries.failed = false;
   entries.render();
   try {
-    const page = await getMediaReport({...currentReport.filter, title_id: titleID}, request.signal, entries.next);
+    const reportProvider = currentReport.filter.provider;
+    const titleProvider = titleID.split(':', 1)[0];
+    const provider = reportProvider === 'all' && Object.hasOwn(PROVIDER_NAMES, titleProvider)
+      ? titleProvider : reportProvider;
+    const page = await getMediaReport({...currentReport.filter, provider, title_id: titleID}, request.signal, entries.next);
     if (request.signal.aborted) return;
-    if (page.revision !== currentReport.revision) {
+    const parentGeneration = currentReport.sources.find(source => source.provider === provider)?.generation_id;
+    const sameRevision = provider === reportProvider ? page.revision === currentReport.revision
+      : page.sources.some(source => source.provider === provider && source.generation_id === parentGeneration);
+    if (!sameRevision) {
       entries.failed = true;
       void refresh().catch(showError);
       return;
