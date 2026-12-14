@@ -203,10 +203,10 @@ type Report struct {
 func FilterRecords(records []Record, filter Filter) []Record {
 	result := []Record{}
 	for _, record := range records {
-		value := record.Snapshot()
-		if !filter.IncludesProvider(value.Provider) {
+		if !filter.IncludesProvider(record.value.Provider) || (filter.TitleID != "" && identity(record.value) != filter.TitleID) {
 			continue
 		}
+		value := record.Snapshot()
 		if value.DatePrecision == Timestamp {
 			parsed, _ := time.Parse(time.RFC3339Nano, value.Timestamp)
 			value.Date = parsed.In(filter.location).Format(time.DateOnly)
@@ -218,9 +218,6 @@ func FilterRecords(records []Record, filter Filter) []Record {
 			continue
 		}
 		if filter.MatchStatus != "all" && value.MatchStatus != filter.MatchStatus {
-			continue
-		}
-		if filter.TitleID != "" && identity(value) != filter.TitleID {
 			continue
 		}
 		if filter.MediaType != "all" && mediaType(value) != filter.MediaType {

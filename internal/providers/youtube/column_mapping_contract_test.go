@@ -33,7 +33,7 @@ func TestParseRejectsDuplicateJSONFieldNames(t *testing.T) {
 }
 
 func TestParseMappedIndependentWatchAndSearchFields(t *testing.T) {
-	watch := `[{"header":"YouTube","name":"Watched Synthetic video","occurred":"2026-11-20T10:30:00Z","link":"https://www.youtube.com/watch?v=abcdefghijk"}]`
+	watch := `[{"header":"YouTube","name":"Watched Synthetic video","time":1795170600,"occurred":"2026-11-20T10:30:00Z","link":"https://www.youtube.com/watch?v=abcdefghijk"}]`
 	search := `[{"header":"YouTube","query_text":"Searched for Synthetic query","occurred":"2026-11-20T10:31:00Z"}]`
 	encoded := fixtureZIP(t, map[string]string{watchPath: watch, searchPath: search})
 	_, err := ParseMapped(context.Background(), bytes.NewReader(encoded), nil)
@@ -70,7 +70,7 @@ func TestParseMappedIndependentWatchAndSearchFields(t *testing.T) {
 	}
 	for _, record := range archive.Records() {
 		got := record.Snapshot()
-		if got.Kind == media.ActivityEntry && (got.Title != "Watched Synthetic video" || got.Source.URL != "https://www.youtube.com/watch?v=abcdefghijk") {
+		if got.Kind == media.ActivityEntry && (got.Title != "Watched Synthetic video" || got.Source.URL != "https://www.youtube.com/watch?v=abcdefghijk" || got.Timestamp != "2026-11-20T10:30:00Z") {
 			t.Fatalf("watch mapping: %+v", got)
 		}
 		if got.Kind == media.Search && got.Title != "Searched for Synthetic query" {

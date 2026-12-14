@@ -37,17 +37,10 @@ func (service *importReviews) confirm(ctx context.Context, user authentication.A
 		return err
 	}
 	return withImportDraft(root, provider, func(store *columnmapping.DraftStore) error {
-		previous, complete := store.Prepared(id)
-		if !complete && previous != nil {
-			pending, err := service.recoverReview(ctx, user, root, provider, store, id)
-			if err != nil {
-				return err
-			}
-			if !pending {
-				previous, complete = store.Prepared(id)
-			}
+		if err := settleReview(ctx, root, provider, store); err != nil {
+			return err
 		}
-		if complete {
+		if previous, complete := store.Prepared(id); complete {
 			if previous.Matches(selections) {
 				return nil
 			}
@@ -97,9 +90,11 @@ func (service *importReviews) cancel(ctx context.Context, user authentication.Au
 		if review := store.Review(); review == nil || review.ID != id {
 			return columnmapping.ErrDraftNotFound
 		}
-		pending, err := service.recoverReview(ctx, user, root, provider, store, id)
-		if err != nil || !pending {
-			return reviewChanged(err)
+		if err := settleReview(ctx, root, provider, store); err != nil {
+			return err
+		}
+		if store.Review() == nil {
+			return columnmapping.ErrDraftConflict
 		}
 		service.stopSuggestion(user, provider, id)
 		if provider == media.PrimeVideo {
@@ -111,41 +106,63 @@ func (service *importReviews) cancel(ctx context.Context, user authentication.Au
 	})
 }
 
-// recoverReview settles a prepared result whose provider write survived a restart.
-func (service *importReviews) recoverReview(ctx context.Context, user authentication.AuthenticatedUser, root privatepath.Root, provider media.Provider, store *columnmapping.DraftStore, id string) (bool, error) {
-	prepared, _ := store.Prepared(id)
+type reviewStatus int
+
+const (
+	reviewPending reviewStatus = iota
+	reviewCommitted
+	reviewObsolete
+)
+
+// inspectReview compares atomically published snapshots without modifying either one.
+func inspectReview(ctx context.Context, root privatepath.Root, provider media.Provider, id string, prepared *columnmapping.PreparedImport) (reviewStatus, error) {
 	if provider == media.PrimeVideo {
-		var generation primevideo.Generation
-		err := service.prime.transaction(ctx, user, func(prime *primevideo.Store) error {
-			var err error
-			generation, err = prime.Generation(id)
-			return err
-		})
+		generation, err := primevideo.ReadGeneration(ctx, root, id)
 		var failure *primevideo.Error
 		if errors.As(err, &failure) && failure.Code == "not_found" {
-			return false, store.Clear()
+			return reviewObsolete, nil
 		}
 		if err != nil {
-			return false, err
+			return reviewPending, err
 		}
 		if generation.State == primevideo.Receiving {
-			return true, nil
+			return reviewPending, nil
 		}
 		if prepared != nil && generation.Preview != nil && prepared.Result == primePreviewIdentity(*generation.Preview) {
-			return false, store.Complete(id)
+			return reviewCommitted, nil
 		}
-		return false, store.Clear()
+		return reviewObsolete, nil
 	}
 	if prepared != nil {
 		revision, err := currentImportRevision(ctx, root, provider)
 		if err != nil {
-			return false, err
+			return reviewPending, err
 		}
 		if revision == prepared.Result {
-			return false, store.Complete(id)
+			return reviewCommitted, nil
 		}
 	}
-	return true, nil
+	return reviewPending, nil
+}
+
+// settleReview finalizes an interrupted provider write under the draft writer lease.
+func settleReview(ctx context.Context, root privatepath.Root, provider media.Provider, store *columnmapping.DraftStore) error {
+	review := store.Review()
+	if review == nil {
+		return nil
+	}
+	prepared, _ := store.Prepared(review.ID)
+	status, err := inspectReview(ctx, root, provider, review.ID, prepared)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case reviewCommitted:
+		return store.Complete(review.ID)
+	case reviewObsolete:
+		return store.Clear()
+	}
+	return nil
 }
 
 type preparedSourceChange struct {
@@ -217,6 +234,9 @@ func stageOrApplySnapshot(ctx context.Context, root privatepath.Root, provider m
 	var change preparedSourceChange
 	var review *columnmapping.Review
 	err := withImportDraft(root, provider, func(store *columnmapping.DraftStore) error {
+		if err := settleReview(ctx, root, provider, store); err != nil {
+			return err
+		}
 		pending, err := store.PendingUpload("", revision, encoded)
 		if pending != nil || err != nil {
 			review = pending
@@ -291,6 +311,9 @@ func (service *importReviews) uploadPrime(ctx context.Context, user authenticati
 	var generation primevideo.Generation
 	var review *columnmapping.Review
 	err = withImportDraft(root, media.PrimeVideo, func(draft *columnmapping.DraftStore) error {
+		if err := settleReview(ctx, root, media.PrimeVideo, draft); err != nil {
+			return err
+		}
 		if pending, err := draft.PendingUpload(id, "", encoded); pending != nil || err != nil {
 			review = pending
 			return err

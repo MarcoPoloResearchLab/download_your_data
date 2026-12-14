@@ -92,9 +92,6 @@ type sourceRow struct {
 
 type activityJSON struct {
 	Header    string   `json:"header"`
-	Title     string   `json:"title"`
-	TitleURL  string   `json:"titleUrl"`
-	Time      string   `json:"time"`
 	Products  []string `json:"products"`
 	Subtitles []struct {
 		Name string `json:"name"`

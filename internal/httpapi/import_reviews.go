@@ -96,7 +96,8 @@ func (service *importReviews) register(routes *http.ServeMux, logger *slog.Logge
 	reviewPath := importReviewsPath + "/{provider}/{reviewID}"
 	routes.HandleFunc("POST "+reviewPath+"/mapping-suggestions", reviewMutation(logger, func(writer http.ResponseWriter, request *http.Request, user authentication.AuthenticatedUser, provider media.Provider, id string) error {
 		var payload struct {
-			DatasetID string `json:"dataset_id"`
+			DatasetID           string `json:"dataset_id"`
+			FieldNamesConfirmed bool   `json:"field_names_confirmed"`
 		}
 		if err := decodeJSONRequest(writer, request, &payload); err != nil {
 			writeJSONRequestError(writer, err)
@@ -104,6 +105,10 @@ func (service *importReviews) register(routes *http.ServeMux, logger *slog.Logge
 		}
 		if payload.DatasetID == "" {
 			return errUnknownDataset
+		}
+		if !payload.FieldNamesConfirmed {
+			writeRequestError(writer, http.StatusUnprocessableEntity, "field_names_confirmation_required")
+			return nil
 		}
 		selection, err := service.suggest(request.Context(), user, provider, id, payload.DatasetID)
 		if err != nil {
@@ -181,19 +186,15 @@ func (service *importReviews) review(ctx context.Context, user authentication.Au
 	if err != nil {
 		return nil, err
 	}
-	var result *columnmapping.Review
-	err = withImportDraft(root, provider, func(store *columnmapping.DraftStore) error {
-		result = store.Review()
-		if result == nil {
-			return nil
-		}
-		pending, err := service.recoverReview(ctx, user, root, provider, store, result.ID)
-		if !pending {
-			result = nil
-		}
-		return err
-	})
-	return result, err
+	review, prepared, err := columnmapping.ReadDraft(root, string(provider))
+	if err != nil || review == nil {
+		return nil, err
+	}
+	status, err := inspectReview(ctx, root, provider, review.ID, prepared)
+	if err != nil || status != reviewPending {
+		return nil, err
+	}
+	return review, nil
 }
 
 func (service *importReviews) suggest(ctx context.Context, user authentication.AuthenticatedUser, provider media.Provider, id, datasetID string) (columnmapping.Selection, error) {

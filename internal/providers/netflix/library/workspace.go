@@ -756,6 +756,19 @@ func (workspace *Workspace) Records(
 	return result, nil
 }
 
+// VisitActivities reads one ready generation in source order in a single pass.
+func (workspace *Workspace) VisitActivities(ctx context.Context, generationID string, visit func(Activity) error) error {
+	if ctx == nil || !validGenerationID(generationID) || visit == nil {
+		return newLibraryError(ErrorInvalidRequest, generationID, 0, errors.New("activity scan requires a context, generation, and visitor"))
+	}
+	if _, err := workspace.readyGeneration(generationID); err != nil {
+		return err
+	}
+	return visitPersistedActivities(ctx, workspace.root, generationID, 0, func(index int64, record netflix.ActivityRecord) (bool, error) {
+		return true, visit(activitySnapshot(index, record))
+	})
+}
+
 // ExportRecords returns one fully revalidated enriched generation for direct
 // CSV streaming without a temporary export file.
 func (workspace *Workspace) ExportRecords(

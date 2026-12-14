@@ -67,13 +67,29 @@ func TestNetflixHTTPColumnMappingReview(testContext *testing.T) {
 	waitForHTTPSnapshot(testContext, server.URL, func(snapshot netflixlibrary.Snapshot) bool {
 		return snapshot.Active != nil && snapshot.Active.ID == activeID
 	})
-	const unfamiliarCSV = "Program,ReleaseDate,Watched on,Series\nSynthetic Episode,2024-03-04,2/13/26,Synthetic Series\n"
-	stagedID := stageNetflixHTTPImport(testContext, config, server.URL, unfamiliarCSV)
 	waitForMapping := func(origin, generationID string) netflixlibrary.Snapshot {
 		return waitForHTTPSnapshot(testContext, origin, func(snapshot netflixlibrary.Snapshot) bool {
 			return snapshot.Building != nil && snapshot.Building.ID == generationID && snapshot.Building.State == netflixlibrary.GenerationStateAwaitingMapping
 		})
 	}
+	headerlessID := stageNetflixHTTPImport(testContext, config, server.URL, "Synthetic viewed title,2/12/26\nAnother viewing,2/13/26\n")
+	waitForMapping(server.URL, headerlessID)
+	headerlessReview := server.URL + importReviewsPath + "/netflix/" + headerlessID
+	for _, confirmation := range []string{"", `,"field_names_confirmed":false`} {
+		body := fmt.Sprintf(`{"dataset_id":%q%s}`, netflix.ViewingActivityDataset, confirmation)
+		response := mutateNetflix(testContext, config, headerlessReview+"/mapping-suggestions", http.MethodPost, "application/json", body)
+		assertRequestError(testContext, response, http.StatusUnprocessableEntity, "field_names_confirmation_required")
+	}
+	if suggestions.Load() != 0 {
+		testContext.Fatal("an unconfirmed first viewing row reached Jev")
+	}
+	canceled := mutateNetflix(testContext, config, headerlessReview, http.MethodDelete, "", "")
+	if canceled.StatusCode != http.StatusNoContent {
+		testContext.Fatalf("cancel headerless review: %s", readBody(testContext, canceled))
+	}
+	canceled.Body.Close()
+	const unfamiliarCSV = "Program,ReleaseDate,Watched on,Series\nSynthetic Episode,2024-03-04,2/13/26,Synthetic Series\n"
+	stagedID := stageNetflixHTTPImport(testContext, config, server.URL, unfamiliarCSV)
 	pending := waitForMapping(server.URL, stagedID)
 	var list importReviewList
 	decodeResponse(testContext, getResponse(testContext, server.URL+importReviewsPath+"?provider=netflix"), &list)
@@ -92,7 +108,7 @@ func TestNetflixHTTPColumnMappingReview(testContext *testing.T) {
 		testContext.Fatal("restart changed the staged profile")
 	}
 	path := importReviewsPath + "/netflix/" + stagedID
-	datasetPayload := fmt.Sprintf(`{"dataset_id":%q}`, netflix.ViewingActivityDataset)
+	datasetPayload := fmt.Sprintf(`{"dataset_id":%q,"field_names_confirmed":true}`, netflix.ViewingActivityDataset)
 	otherUser := newAuthenticatedTestServer(testContext, config, handler, "other-netflix-mapping-user")
 	denied := mutateNetflix(testContext, config, otherUser.URL+path+"/mapping-suggestions", http.MethodPost, "application/json", datasetPayload)
 	assertRequestError(testContext, denied, http.StatusNotFound, string(netflixlibrary.ErrorNotFound))

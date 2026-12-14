@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
@@ -33,7 +34,7 @@ func mappingArchive(t *testing.T, files map[string]string) []byte {
 }
 
 func TestPrimeNamedFieldsAcceptReorderedAndExtraColumns(t *testing.T) {
-	encoded := mappingArchive(t, map[string]string{viewingFile: "Device Model,Title,Playback Start Datetime (UTC),Material Type Description,Seconds Viewed,Extra\nSynthetic device,Synthetic Film,2026-11-20T10:30:00Z,Full,60,Unused\n"})
+	encoded := mappingArchive(t, map[string]string{viewingFile: "Device Model,Title,Playback Start Datetime (UTC),Material Type Description,Seconds Viewed,Is Deleted,Extra\nSynthetic device,Synthetic Film,2026-11-20T10:30:00Z,Full,60,,Unused\n"})
 	bundle, err := ParseArchive(context.Background(), encoded)
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,39 @@ func TestPrimeNamedFieldsAcceptReorderedAndExtraColumns(t *testing.T) {
 	}
 	if len(bundle.Preview().Datasets) != 2 {
 		t.Fatal("playback details lost its shared viewing mapping")
+	}
+}
+
+func TestPrimeRenamedPlaybackEvidenceRequiresMapping(t *testing.T) {
+	const canonical = "Title,Playback Start Datetime (UTC),Material Type Description,Seconds Viewed,Is Deleted"
+	for name, replacement := range map[string]string{"Material Type Description": "Playback type", "Seconds Viewed": "Playback seconds", "Is Deleted": "Removed"} {
+		t.Run(name, func(t *testing.T) {
+			header := strings.Replace(canonical, name, replacement, 1)
+			encoded := mappingArchive(t, map[string]string{viewingFile: header + "\nSynthetic Film,2026-11-20T10:30:00Z,Full,60,Yes\n"})
+			_, err := ParseArchive(t.Context(), encoded)
+			var required *columnmapping.Required
+			if !errors.As(err, &required) || len(required.Datasets) != 1 || required.Datasets[0].ID != ViewingDataset {
+				t.Fatalf("renamed playback evidence did not enter review: %v", err)
+			}
+			dataset := required.Datasets[0]
+			selection, recognized := archiveSchema(viewingFile).Match(strings.Split(canonical, ","))
+			if !recognized {
+				t.Fatal("canonical evidence did not match")
+			}
+			bound, err := dataset.Confirm(selection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bundle, err := ParseMappedArchive(t.Context(), encoded, columnmapping.Confirmations{dataset.ID: bound})
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := bundle.Records()[0]
+			activity := record.Snapshot()
+			if activity.ContentType != "content" || activity.RecordedSeconds == nil || *activity.RecordedSeconds != 60 || !record.IsDeleted() || record.IsConsumption() {
+				t.Fatalf("confirmed fields lost playback evidence: %+v", activity)
+			}
+		})
 	}
 }
 

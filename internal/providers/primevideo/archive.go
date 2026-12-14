@@ -147,14 +147,14 @@ func ParseMappedArchive(ctx context.Context, encoded []byte, selections columnma
 		if strings.HasSuffix(name, "/") {
 			continue
 		}
-		_, recognized := schemas[name]
+		standardHeader, recognized := schemas[name]
 		if !recognized {
 			bundle.preview.UnsupportedFiles = append(bundle.preview.UnsupportedFiles, name)
 			continue
 		}
 		schema := archiveSchema(name)
 		knownSchemas[schema.ID] = schema
-		parsed, err := readMappedCSV(ctx, file, schema, selections)
+		parsed, err := readMappedCSV(ctx, file, schema, standardHeader, selections)
 		if err != nil {
 			return Bundle{}, err
 		}

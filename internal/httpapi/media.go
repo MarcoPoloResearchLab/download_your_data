@@ -298,41 +298,35 @@ func netflixMediaRecords(request *http.Request, workspace *netflixlibrary.Worksp
 	if err != nil {
 		return nil, err
 	}
-	cursor := ""
-	for {
-		page, err := workspace.Records(request.Context(), snapshot.Active.ID, cursor, media.MaxPageSize, netflixlibrary.ActivityFilter{})
+	result = make([]media.Record, 0, snapshot.Active.ActivityCount)
+	err = workspace.VisitActivities(request.Context(), snapshot.Active.ID, func(activity netflixlibrary.Activity) error {
+		value := media.Activity{Provider: media.Netflix, Kind: media.ActivityEntry, Title: activity.RawTitle, RawTitle: activity.RawTitle, SourceDate: activity.RawDate, Date: activity.DateISO, DatePrecision: media.CalendarDate, Completion: "unknown", ContentType: "content", ProfileType: "unknown", SearchTitle: activity.DerivedTitle, TitleIdentity: activity.TitleIdentity, MatchStatus: "not_enriched", Source: media.Source{File: "Viewing activity.csv", Row: activity.SourceRow, GenerationID: snapshot.Active.ID}}
+		value.ProfileLabel = label
+		suffix, found := strings.CutPrefix(activity.RawTitle, activity.DerivedTitle+": ")
+		if found {
+			parts := netflixEpisodeSuffix.FindStringSubmatch(suffix)
+			if len(parts) > 0 {
+				value.SeriesTitle = activity.DerivedTitle
+				value.SeasonNumber, _ = strconv.Atoi(parts[1])
+				value.EpisodeTitle = parts[2]
+			}
+		}
+		if activity.Match != nil {
+			value.MatchStatus = string(activity.Match.Status)
+		}
+		if activity.Metadata != nil {
+			metadata := activity.Metadata
+			value.Metadata = &media.Metadata{MediaType: string(metadata.MediaType), TMDBID: metadata.TMDBID, Title: metadata.MatchedTitle, Genres: metadata.Genres, OriginalLanguage: metadata.OriginalLanguage, RuntimeMinutes: metadata.RuntimeMinutes, ReleaseDate: metadata.ReleaseDate, IMDbID: metadata.IMDbID}
+		}
+		record, err := media.NewRecord(value)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, activity := range page.Records {
-			value := media.Activity{Provider: media.Netflix, Kind: media.ActivityEntry, Title: activity.RawTitle, RawTitle: activity.RawTitle, SourceDate: activity.RawDate, Date: activity.DateISO, DatePrecision: media.CalendarDate, Completion: "unknown", ContentType: "content", ProfileType: "unknown", SearchTitle: activity.DerivedTitle, TitleIdentity: activity.TitleIdentity, MatchStatus: "not_enriched", Source: media.Source{File: "Viewing activity.csv", Row: activity.SourceRow, GenerationID: snapshot.Active.ID}}
-			value.ProfileLabel = label
-			suffix, found := strings.CutPrefix(activity.RawTitle, activity.DerivedTitle+": ")
-			if found {
-				parts := netflixEpisodeSuffix.FindStringSubmatch(suffix)
-				if len(parts) > 0 {
-					value.SeriesTitle = activity.DerivedTitle
-					value.SeasonNumber, _ = strconv.Atoi(parts[1])
-					value.EpisodeTitle = parts[2]
-				}
-			}
-			if activity.Match != nil {
-				value.MatchStatus = string(activity.Match.Status)
-			}
-			if activity.Metadata != nil {
-				metadata := activity.Metadata
-				value.Metadata = &media.Metadata{MediaType: string(metadata.MediaType), TMDBID: metadata.TMDBID, Title: metadata.MatchedTitle, Genres: metadata.Genres, OriginalLanguage: metadata.OriginalLanguage, RuntimeMinutes: metadata.RuntimeMinutes, ReleaseDate: metadata.ReleaseDate, IMDbID: metadata.IMDbID}
-			}
-			record, err := media.NewRecord(value)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, record)
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		cursor = page.NextCursor
+		result = append(result, record)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return result, nil
 }

@@ -87,14 +87,11 @@ type DraftStore struct {
 
 // OpenDraft acquires a provider review lease and recovers bounded cleanup.
 func OpenDraft(root privatepath.Root, provider string) (*DraftStore, error) {
-	if !providerID.MatchString(provider) {
-		return nil, errors.New("invalid import review provider")
-	}
-	directory := filepath.Join("import-reviews", provider)
-	journal, err := root.File(filepath.Join(directory, "draft.json"))
+	journal, err := draftJournal(root, provider)
 	if err != nil {
 		return nil, err
 	}
+	directory := filepath.Join("import-reviews", provider)
 	source, err := root.File(filepath.Join(directory, "source.bin"))
 	if err != nil {
 		return nil, err
@@ -120,6 +117,26 @@ func OpenDraft(root privatepath.Root, provider string) (*DraftStore, error) {
 	return store, nil
 }
 
+// ReadDraft reads the last committed journal without claiming a writer lease.
+func ReadDraft(root privatepath.Root, provider string) (*Review, *PreparedImport, error) {
+	journal, err := draftJournal(root, provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	state, err := readDraftState(journal, provider)
+	if err != nil || state == nil || state.Complete {
+		return nil, nil, err
+	}
+	return state.review(), state.Prepared, nil
+}
+
+func draftJournal(root privatepath.Root, provider string) (privatepath.File, error) {
+	if !providerID.MatchString(provider) {
+		return privatepath.File{}, errors.New("invalid import review provider")
+	}
+	return root.File(filepath.Join("import-reviews", provider, "draft.json"))
+}
+
 // Close releases the provider review lease.
 func (store *DraftStore) Close() error {
 	return errors.Join(syscall.Flock(int(store.lease.Fd()), syscall.LOCK_UN), store.lease.Close())
@@ -127,14 +144,18 @@ func (store *DraftStore) Close() error {
 
 // Review reports the current pending draft, if any.
 func (store *DraftStore) Review() *Review {
-	if store.state == nil || store.state.Complete {
+	return store.state.review()
+}
+
+func (state *draftState) review() *Review {
+	if state == nil || state.Complete {
 		return nil
 	}
-	review := store.state.Review
-	if store.state.Prepared != nil {
+	review := state.Review
+	if state.Prepared != nil {
 		review.Datasets = slices.Clone(review.Datasets)
 		for index, dataset := range review.Datasets {
-			review.Datasets[index].Defaults = store.state.Prepared.Mappings[dataset.ID].Selection
+			review.Datasets[index].Defaults = state.Prepared.Mappings[dataset.ID].Selection
 		}
 	}
 	return &review
@@ -241,31 +262,39 @@ func (store *DraftStore) Clear() error {
 }
 
 func (store *DraftStore) load() error {
-	encoded, err := readDraftFile(store.journal, maxDraftBytes)
-	if errors.Is(err, os.ErrNotExist) {
+	state, err := readDraftState(store.journal, store.provider)
+	if err != nil {
+		return err
+	}
+	store.state = state
+	if state == nil || state.Complete {
 		return removeFile(store.source)
 	}
+	return nil
+}
+
+func readDraftState(journal privatepath.File, provider string) (*draftState, error) {
+	encoded, err := readDraftFile(journal, maxDraftBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return fmt.Errorf("read import review: %w", err)
+		return nil, fmt.Errorf("read import review: %w", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	var state draftState
 	if err := decoder.Decode(&state); err != nil {
-		return fmt.Errorf("decode import review: %w", err)
+		return nil, fmt.Errorf("decode import review: %w", err)
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return errors.New("unexpected data follows import review")
+		return nil, errors.New("unexpected data follows import review")
 	}
-	if err := validateDraft(&state, store.provider); err != nil {
-		return err
+	if err := validateDraft(&state, provider); err != nil {
+		return nil, err
 	}
-	store.state = &state
-	if state.Complete {
-		return removeFile(store.source)
-	}
-	return nil
+	return &state, nil
 }
 
 func (store *DraftStore) save(state *draftState) error {

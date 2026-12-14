@@ -41,6 +41,21 @@ func TestImportReviewRecoversCommittedSnapshotAndReturnsRetryReceipt(t *testing.
 	if initial.ActiveGeneration != nil || initial.Revision != crunchyroll.EmptyRevision {
 		t.Fatal("staged upload activated a Crunchyroll snapshot")
 	}
+	root := testUserWorkspace(t, config, defaultTestUserID).Root()
+	if err := withImportDraft(root, media.Crunchyroll, func(_ *columnmapping.DraftStore) error {
+		response := getResponse(t, server.URL+importReviewsPath)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("listing under a draft writer returned %d: %s", response.StatusCode, readBody(t, response))
+		}
+		var listing importReviewList
+		decodeResponse(t, response, &listing)
+		if len(listing.Reviews) != 1 || listing.Reviews[0].ID != staged.Review.ID {
+			t.Fatalf("draft writer hid the committed review: %+v", listing)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	other := newAuthenticatedTestServer(t, config, handler, "other-import-review-user")
 	var isolated importReviewList
 	decodeResponse(t, getResponse(t, other.URL+importReviewsPath), &isolated)
@@ -58,7 +73,6 @@ func TestImportReviewRecoversCommittedSnapshotAndReturnsRetryReceipt(t *testing.
 	path := importReviewsPath + "/crunchyroll/" + staged.Review.ID
 	denied := mutateNetflix(t, config, other.URL+path+"/column-mapping", http.MethodPut, "application/json", confirmation)
 	assertRequestError(t, denied, http.StatusNotFound, "not_found")
-	root := testUserWorkspace(t, config, defaultTestUserID).Root()
 	if err := withImportDraft(root, media.Crunchyroll, func(store *columnmapping.DraftStore) error {
 		review := store.Review()
 		bound, err := columnmapping.ConfirmAll(review.Datasets, payload.Datasets)
@@ -91,14 +105,18 @@ func TestImportReviewRecoversCommittedSnapshotAndReturnsRetryReceipt(t *testing.
 	if len(recovered.Reviews) != 0 {
 		t.Fatalf("committed review reappeared after restart: %+v", recovered)
 	}
-	if _, err := os.Stat(filepath.Join(root.Path(), "import-reviews", "crunchyroll", "source.bin")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("completed review retained its staged upload")
+	stagedPath := filepath.Join(root.Path(), "import-reviews", "crunchyroll", "source.bin")
+	if _, err := os.Stat(stagedPath); err != nil {
+		t.Fatalf("listing modified the staged upload: %v", err)
 	}
 	retry := mutateNetflix(t, config, server.URL+path+"/column-mapping", http.MethodPut, "application/json", confirmation)
 	if retry.StatusCode != http.StatusAccepted {
 		t.Fatalf("retry status = %d, %s", retry.StatusCode, readBody(t, retry))
 	}
 	retry.Body.Close()
+	if _, err := os.Stat(stagedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("confirmation retry retained the committed import's staged upload")
+	}
 	conflict := mutateNetflix(t, config, server.URL+path+"/column-mapping", http.MethodPut, "application/json", `{"datasets":{"history":{"history_date":2,"title":0}}}`)
 	assertRequestError(t, conflict, http.StatusConflict, "conflict")
 	var active crunchyroll.Snapshot
@@ -165,7 +183,7 @@ func TestImportReviewCancelsSharedAdviceOnCancelAndShutdown(t *testing.T) {
 				t.Fatal("expected a pending review")
 			}
 			path := server.URL + importReviewsPath + "/crunchyroll/" + staged.Review.ID
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, path+"/mapping-suggestions", strings.NewReader(`{"dataset_id":"history"}`))
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, path+"/mapping-suggestions", strings.NewReader(`{"dataset_id":"history","field_names_confirmed":true}`))
 			if err != nil {
 				t.Fatal(err)
 			}

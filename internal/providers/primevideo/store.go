@@ -113,37 +113,49 @@ func Open(root privatepath.Root) (*Store, error) {
 	if err = syscall.Flock(int(lease.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return nil, newError("conflict", 0, errors.Join(err, lease.Close()))
 	}
-	store := &Store{root: root, file: stateFile, lease: lease, state: libraryState{Contract: storeContract}}
+	store := &Store{root: root, file: stateFile, lease: lease}
 	if err = stateFile.Prepare(); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
-	handle, err := os.Open(stateFile.Path())
+	store.state, err = readState(stateFile)
 	if err != nil {
 		return nil, errors.Join(err, store.Close())
+	}
+	return store, nil
+}
+
+func readState(file privatepath.File) (libraryState, error) {
+	state := libraryState{Contract: storeContract}
+	handle, err := os.Open(file.Path())
+	if errors.Is(err, os.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return libraryState{}, fmt.Errorf("open Prime state: %w", err)
 	}
 	encoded, readErr := io.ReadAll(io.LimitReader(handle, maxStateBytes+1))
 	err = errors.Join(readErr, handle.Close())
 	if err != nil {
-		return nil, errors.Join(err, store.Close())
+		return libraryState{}, fmt.Errorf("read Prime state: %w", err)
 	}
 	if int64(len(encoded)) > maxStateBytes {
-		return nil, errors.Join(newError("invalid_persistence", 0, nil), store.Close())
+		return libraryState{}, newError("invalid_persistence", 0, nil)
 	}
 	if len(encoded) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
 		decoder.DisallowUnknownFields()
-		if err = decoder.Decode(&store.state); err != nil {
-			return nil, errors.Join(newError("invalid_persistence", 0, err), store.Close())
+		if err = decoder.Decode(&state); err != nil {
+			return libraryState{}, newError("invalid_persistence", 0, err)
 		}
 		var extra any
 		if err = decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-			return nil, errors.Join(newError("invalid_persistence", 0, err), store.Close())
+			return libraryState{}, newError("invalid_persistence", 0, err)
 		}
-		if err = validateState(store.state); err != nil {
-			return nil, errors.Join(err, store.Close())
+		if err = validateState(state); err != nil {
+			return libraryState{}, err
 		}
 	}
-	return store, nil
+	return state, nil
 }
 
 // Close releases the transaction lease.
@@ -411,7 +423,27 @@ func (store *Store) Records(ctx context.Context) ([]media.Record, error) {
 
 // Generation returns a current active or pending generation by opaque ID.
 func (store *Store) Generation(id string) (Generation, error) {
-	for _, candidate := range []*storedGeneration{store.state.Active, store.state.Pending} {
+	return store.state.generation(id)
+}
+
+// ReadGeneration returns a generation from the last atomically published state.
+func ReadGeneration(ctx context.Context, root privatepath.Root, id string) (Generation, error) {
+	if err := ctx.Err(); err != nil {
+		return Generation{}, newError("canceled", 0, err)
+	}
+	file, err := root.File(statePath)
+	if err != nil {
+		return Generation{}, fmt.Errorf("resolve Prime state: %w", err)
+	}
+	state, err := readState(file)
+	if err != nil {
+		return Generation{}, err
+	}
+	return state.generation(id)
+}
+
+func (state libraryState) generation(id string) (Generation, error) {
+	for _, candidate := range []*storedGeneration{state.Active, state.Pending} {
 		if candidate != nil && candidate.Generation.ID == id {
 			return cloneGeneration(candidate.Generation), nil
 		}

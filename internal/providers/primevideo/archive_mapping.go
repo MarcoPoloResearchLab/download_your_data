@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -87,7 +88,7 @@ type mappedCSV struct {
 	review    *columnmapping.Dataset
 }
 
-func readMappedCSV(ctx context.Context, file *zip.File, schema columnmapping.Schema, selections columnmapping.Confirmations) (mappedCSV, error) {
+func readMappedCSV(ctx context.Context, file *zip.File, schema columnmapping.Schema, standardHeader []string, selections columnmapping.Confirmations) (mappedCSV, error) {
 	reader, err := file.Open()
 	if err != nil {
 		return mappedCSV{}, newError("invalid_archive", 0, err)
@@ -104,6 +105,9 @@ func readMappedCSV(ctx context.Context, file *zip.File, schema columnmapping.Sch
 		return mappedCSV{}, newError("invalid_header", 1, err)
 	}
 	matched, recognized := schema.Match(header)
+	if schema.ID == ViewingDataset && needsPlaybackEvidenceReview(header, standardHeader, matched) {
+		recognized = false
+	}
 	confirmed := columnmapping.Confirmed{HeaderSHA256: columnmapping.HeaderSHA256(header), Selection: matched}
 	if selected, ok := selections[schema.ID]; ok {
 		if selected.Check(header) != nil || selected.Selection.Validate(schema, len(header), true) != nil {
@@ -156,6 +160,20 @@ func readMappedCSV(ctx context.Context, file *zip.File, schema columnmapping.Sch
 		result.review = &dataset
 	}
 	return result, nil
+}
+
+func needsPlaybackEvidenceReview(header, standardHeader []string, selection columnmapping.Selection) bool {
+	// These three fields determine whether a playback contributes to the viewing totals.
+	if selection.Index("seconds_viewed") >= 0 && selection.Index("material_type_description") >= 0 && selection.Index("is_deleted") >= 0 {
+		return false
+	}
+	for _, entry := range header {
+		name := strings.TrimSpace(entry)
+		if name != "" && !slices.ContainsFunc(standardHeader, func(known string) bool { return strings.EqualFold(name, known) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func mappingFingerprint(schemas map[string]columnmapping.Schema, confirmed columnmapping.Confirmations) (string, error) {
