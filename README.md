@@ -146,8 +146,9 @@ DOWNLOAD_YOUR_DATA_LLM_PROXY_REQUEST_TIMEOUT_SECONDS
 
 Set all four `DOWNLOAD_YOUR_DATA_LLM_PROXY_*` values to enable Jev suggestions
 in the shared import review. Use the server-side key for the Download Your Data
-LLM Proxy tenant with its TypeSafe connection. When a user requests a suggestion,
-Jev receives target-field instructions, source field names, and aggregate type counts.
+LLM Proxy tenant with its TypeSafe connection. When a user confirms the source field
+names and requests a suggestion, Jev receives target-field instructions, confirmed
+source field names, and aggregate type counts.
 The staged viewing rows stay in the workspace. The user confirms every dataset mapping before import.
 
 The public, API, and TAuth URLs use the same local origin. The application
@@ -232,7 +233,7 @@ make deploy
 ```
 
 The target calls the installed Gateway `deploy` command with this repository's Git root through `--app-root`.
-Install `mprlab-gateway` on `PATH`, or set `MPRLAB_GATEWAY_EXECUTABLE` to the installed executable.
+Install `fwd` on `PATH`, or set `FWD_EXECUTABLE` to the installed executable.
 The wrapper sets `CI=1` and closes standard input.
 
 Gateway v9 selects one version, reuses verified publications, and completes missing artifact preparation and publication before activation.
