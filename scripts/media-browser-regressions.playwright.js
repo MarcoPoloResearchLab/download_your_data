@@ -3,10 +3,33 @@ async page => {
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   const assert=(condition,message)=>{if(!condition)throw new Error(message);};
   const activities=expected=>page.waitForFunction(expected=>document.querySelector('[data-media-kpi="activities"]')?.textContent===String(expected),expected).catch(async failure=>{throw new Error(`Expected ${expected} activities: ${await page.locator('.media-workspace').innerText()}`);});
+  const openImport=async provider=>{
+    await page.evaluate(provider=>{location.hash=`#app/viewing-history?import=${provider}`;},provider);
+    await page.locator(`[data-media-import="${provider}"]`).waitFor();
+  };
+  const openDashboard=async()=>{
+    await page.evaluate(()=>{location.hash='#app/viewing-history';});
+    await page.locator('.media-workspace .media-filters').waitFor().catch(async failure=>{
+      throw new Error(`${failure.message}; dashboard errors=${errors.join(' | ')}; content=${await page.locator('main').innerText()}`);
+    });
+  };
+  const waitForActive=async(provider,level)=>{
+    const deadline=Date.now()+10000;
+    while(Date.now()<deadline){
+      const response=await page.request.get(`${baseURL}/api/providers/${provider}`);
+      const active=(await response.json()).active_generation;
+      if(response.ok()&&active&&(!level||active.analysis_level===level))return;
+      await page.waitForTimeout(25);
+    }
+    throw new Error(`${provider} did not activate the expected import`);
+  };
+  const profile = {user_id:'browser-media-user', user_email:'browser@example.invalid', display:'Media contract'};
+  const sessionURL = `${baseURL}/auth/session`;
+  await page.route(sessionURL, route => route.fulfill({json:profile}));
+  await page.route(`${baseURL}/auth/google`, route => route.fulfill({json:profile}));
   await page.context().addCookies([{name:'__SESSION_COOKIE__',value:'__SESSION_TOKEN__',url:baseURL,httpOnly:true,sameSite:'Lax'}]);
-  await page.goto(`${baseURL}/#app/viewing-history`,{waitUntil:'domcontentloaded'});
-  await page.waitForFunction(()=>window.MPRUI?.testing);
-  await page.evaluate(()=>window.MPRUI.testing.authenticate(document.querySelector('#app-header'),{user_id:'browser-media-user',user_email:'browser@example.invalid',user_display_name:'Media contract',user_avatar_url:'https://lh3.googleusercontent.com/a/browser-contract',display:'Media contract',avatar_url:'https://lh3.googleusercontent.com/a/browser-contract'}));
+  await page.goto(`${baseURL}/#app/viewing-history?import=prime-video`,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-fixture-google]').click();
   await page.locator('.media-workspace').waitFor();
   if(scenario==='analysis-start-failure'||scenario==='selection-failure'){
     if(scenario==='analysis-start-failure')await page.route(`${baseURL}/api/providers/netflix/generations`,route=>route.request().method()==='POST'&&route.request().postDataJSON().analysis_level==='tmdb'?route.fulfill({status:503,json:{error:{code:'analysis_unavailable'}}}):route.continue());
@@ -18,22 +41,31 @@ async page => {
       await route.fulfill({response});
     });
     await page.evaluate(async baseURL=>{const response=await fetch(`${baseURL}/fixture/release-enrichment`);if(!response.ok)throw new Error('fixture release failed');},baseURL);
+    const failedProvider=scenario==='selection-failure'?'prime-video':'netflix';
     const completedProvider=scenario==='selection-failure'?'netflix':'prime-video';
-    const independentlyAnalyzed=page.waitForResponse(async response=>response.url()===`${baseURL}/api/providers/${completedProvider}`&&response.status()===200&&(await response.json()).active_generation?.analysis_level==='tmdb');
-    await page.locator('#media-files').setInputFiles(['__VIEWING_CSV__','__PRIME_ZIP__']);
+    await openImport(failedProvider);
+    await page.locator('#media-files').setInputFiles(failedProvider==='netflix'?'__VIEWING_CSV__':'__PRIME_ZIP__');
+    await page.locator('.media-workspace [role="alert"]').waitFor();
+    await openImport(completedProvider);
+    await page.locator('#media-files').setInputFiles(completedProvider==='netflix'?'__VIEWING_CSV__':'__PRIME_ZIP__');
+    await waitForActive(completedProvider,'tmdb');
+    await page.locator('.media-import-status').waitFor();
+    await page.locator('.media-processing').waitFor({state:'detached'});
+    assert(await page.locator('.media-workspace [role="alert"]').count()===0,'one platform failure leaked into another platform import');
+    await openDashboard();
     await activities(scenario==='selection-failure'?1:121);
-    await independentlyAnalyzed;
     assert(await page.locator('[data-media-chart="genres"] .bar-value').innerText()==='1','one service failure blocked independent title analysis');
     assert(await page.locator('.media-workspace [role="alert"]').count()===1,'analysis failure is not visible');
     if(scenario==='selection-failure')assert(await page.locator('[data-media-action="cancel-prime-video"]').isVisible(),'Prime cancellation disappeared after selection failure');
-    assert(errors.length===0,errors.join('; '));return;
+    assert(errors.length===0,errors.join('; '));return 'media-browser-contract-complete';
   }
   if(scenario==='upload-recovery'){
     let reject=true;await page.route(`${baseURL}/api/providers/prime-video/generations/*/archive`,route=>{if(reject){reject=false;return route.fulfill({status:413,json:{error:{code:'upload_too_large'}}});}return route.continue();});
     await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');await page.locator('[role="alert"]').waitFor();
     await page.locator('[data-media-action="cancel-prime-video"]').click();await page.locator('.media-processing').waitFor({state:'detached'});
   }
-  await page.locator('[data-media-action="add-files"]').click();await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');await activities(120);
+  await openImport('prime-video');await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');
+  await waitForActive('prime-video');await page.locator('.media-import-status').waitFor();await openDashboard();await activities(120);
   const release=()=>page.evaluate(async baseURL=>{const response=await fetch(`${baseURL}/fixture/release-enrichment`);if(!response.ok)throw new Error('fixture release failed');},baseURL);
   if(scenario==='cancel-upload'){
     await release();
@@ -58,7 +90,7 @@ async page => {
           await route.abort();
         }
       });
-      await page.locator('[data-media-action="add-files"]').click();
+      await openImport('prime-video');
       await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');
       const id=await reached;
       const deleted=page.waitForResponse(response=>response.url()===`${primeURL}/generations/${id}`&&response.request().method()==='DELETE',{timeout:5000});
@@ -71,7 +103,7 @@ async page => {
       assert(!current.building_generation&&current.active_generation.id===active,`cancel during ${cancelDuring} changed the active history or left a generation pending`);
     }
     const accepted=page.waitForResponse(response=>response.url().startsWith(`${primeURL}/generations/`)&&response.url().endsWith('/archive')&&response.request().method()==='PUT');
-    await page.locator('[data-media-action="add-files"]').click();
+    await openImport('prime-video');
     await page.locator('#media-files').setInputFiles('__PRIME_ZIP__');
     assert((await accepted).status()===200,'a new transfer is blocked after cancellation');
   }else if(scenario==='crunchyroll-refresh'){
@@ -108,10 +140,19 @@ async page => {
       const provider=route.request().url().match(/[?&]provider=([^&]+)/)?.[1];
       return !provider||provider==='all'||provider==='crunchyroll'?corrupt(route):route.continue();
     });
-    await page.reload({waitUntil:'domcontentloaded'});
-    await page.waitForFunction(()=>window.MPRUI?.testing);
-    await page.evaluate(()=>window.MPRUI.testing.authenticate(document.querySelector('#app-header'),{user_id:'browser-media-user',user_email:'browser@example.invalid',user_display_name:'Media contract'}));
-    await page.getByText('Crunchyroll history is unavailable.',{exact:true}).waitFor({timeout:5000});
+    const responses = [];
+    page.on('response', response => {
+      const path = response.url().slice(baseURL.length).split('?')[0];
+      if (['/auth/session', '/api/providers/crunchyroll', '/api/capabilities'].includes(path))
+        responses.push(`${path} ${response.status()}`);
+    });
+    await Promise.all([
+      page.waitForResponse(response => response.url() === sessionURL && response.ok(), {timeout:10000}),
+      page.reload({waitUntil:'domcontentloaded'})
+    ]);
+    await page.getByText('Crunchyroll history is unavailable.',{exact:true}).waitFor({timeout:5000}).catch(async failure=>{
+      throw new Error(`${failure.message}; responses=${responses.join(' | ')}; errors=${errors.join(' | ')}; content=${await page.locator('main').innerText()}`);
+    });
     await page.locator('[data-media-provider="prime-video"]').click();
     await activities(120);
     const exported=page.waitForResponse(response=>response.url().includes('/api/viewing-history/export?'));
@@ -149,9 +190,9 @@ async page => {
     await page.locator('#media-title-filter').fill('Synthetic Title 01');await activities(10);
     assert(await page.locator('#media-title-filter').evaluate(node=>node===document.activeElement),'filter redraw lost keyboard focus');
   }else if(scenario==='pagination'){
-    await page.locator('[data-media-view="history"]').click();assert(await page.locator('.media-records > tbody > tr').count()===100,'first page incomplete');
-    await page.locator('[data-media-action="next"]').click();await page.waitForFunction(()=>document.querySelectorAll('.media-records > tbody > tr').length===20);
-    await release();await page.locator('.media-processing').waitFor({state:'detached'});await page.waitForFunction(()=>document.querySelectorAll('.media-records > tbody > tr').length===100);
+    await page.locator('[data-media-view="history"]').click();assert(await page.locator('[data-media-history-title]').count()===100,'first page incomplete');
+    await page.locator('[data-media-action="next"]').click();await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length===20);
+    await release();await page.locator('.media-processing').waitFor({state:'detached'});await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length===100);
     await page.locator('[data-media-view="overview"]').click();await activities(120);
     assert(await page.locator('[data-media-chart="media-types"]').innerText().then(text=>text.includes('120')),'chart totals use the page size');
   }else if(scenario==='charts'){
@@ -169,4 +210,5 @@ async page => {
     await page.screenshot({path:'__SCREENSHOT_ROOT__/f024-charts-narrow.png',fullPage:true});
   }else await release();
   assert(errors.length===0,errors.join('; '));
+  return 'media-browser-contract-complete';
 }

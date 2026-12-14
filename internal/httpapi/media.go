@@ -17,6 +17,7 @@ import (
 	netflixlibrary "github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/library"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/tmdb"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/primevideo"
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/youtube"
 )
 
 const (
@@ -36,7 +37,7 @@ type primeSelectionRequest struct {
 	ProfileLabel string   `json:"profile_label"`
 }
 
-func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, registry *netflixWorkspaceRegistry, logger *slog.Logger) {
+func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, registry *netflixWorkspaceRegistry, reviewService *importReviews, logger *slog.Logger) {
 	withStore := func(operation func(*primevideo.Store, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(writer http.ResponseWriter, request *http.Request) {
 			if err := requireQueryKeys(request, nil); err != nil {
@@ -117,7 +118,7 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 		}
 		writeJSON(writer, logger, http.StatusOK, primeGenerationResponse{Generation: generation})
 	}))
-	routes.HandleFunc("PUT "+primeGenerationsPath+"/{generationID}/archive", withStore(func(store *primevideo.Store, writer http.ResponseWriter, request *http.Request) {
+	routes.HandleFunc("PUT "+primeGenerationsPath+"/{generationID}/archive", primeImportBoundary(logger, func(user authentication.AuthenticatedUser, writer http.ResponseWriter, request *http.Request) {
 		contentType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 		if err != nil || contentType != "application/zip" {
 			writeRequestError(writer, http.StatusUnsupportedMediaType, "invalid_content_type")
@@ -128,9 +129,13 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 			writeRequestError(writer, http.StatusRequestEntityTooLarge, "upload_too_large")
 			return
 		}
-		generation, err := store.Upload(request.Context(), request.PathValue("generationID"), encoded)
+		generation, review, err := reviewService.uploadPrime(request.Context(), user, request.PathValue("generationID"), encoded)
 		if err != nil {
-			writeMediaError(writer, logger, err)
+			writeImportReviewError(writer, logger, media.PrimeVideo, err)
+			return
+		}
+		if review != nil {
+			writeJSON(writer, logger, http.StatusAccepted, importReviewResponse{Review: review})
 			return
 		}
 		writeJSON(writer, logger, http.StatusOK, primeGenerationResponse{Generation: generation})
@@ -153,20 +158,14 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 		}
 		writeJSON(writer, logger, http.StatusOK, primeGenerationResponse{Generation: generation})
 	}))
-	routes.HandleFunc("DELETE "+primeGenerationsPath+"/{generationID}", withStore(func(store *primevideo.Store, writer http.ResponseWriter, request *http.Request) {
-		if err := store.DeleteGeneration(request.PathValue("generationID")); err != nil {
-			writeMediaError(writer, logger, err)
+	routes.HandleFunc("DELETE "+primeGenerationsPath+"/{generationID}", primeImportBoundary(logger, func(user authentication.AuthenticatedUser, writer http.ResponseWriter, request *http.Request) {
+		if err := reviewService.deletePrime(request.Context(), user, request.PathValue("generationID")); err != nil {
+			writeImportReviewError(writer, logger, media.PrimeVideo, err)
 			return
 		}
-		user, err := authentication.UserFromRequest(request)
-		if err != nil {
-			writeMediaError(writer, logger, err)
-			return
-		}
-		operations.cancelGeneration(user, request.PathValue("generationID"))
 		writer.WriteHeader(http.StatusNoContent)
 	}))
-	routes.HandleFunc("DELETE "+primeProviderPath, withStore(func(store *primevideo.Store, writer http.ResponseWriter, request *http.Request) {
+	routes.HandleFunc("DELETE "+primeProviderPath, primeImportBoundary(logger, func(user authentication.AuthenticatedUser, writer http.ResponseWriter, request *http.Request) {
 		var payload struct {
 			Confirmation string `json:"confirmation"`
 		}
@@ -178,14 +177,8 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 			writeRequestError(writer, http.StatusUnprocessableEntity, "confirmation_required")
 			return
 		}
-		user, err := authentication.UserFromRequest(request)
-		if err != nil {
-			writeMediaError(writer, logger, err)
-			return
-		}
-		operations.cancelUser(user)
-		if err := store.DeleteProvider(); err != nil {
-			writeMediaError(writer, logger, err)
+		if err := reviewService.deletePrime(request.Context(), user, ""); err != nil {
+			writeImportReviewError(writer, logger, media.PrimeVideo, err)
 			return
 		}
 		writer.WriteHeader(http.StatusNoContent)
@@ -241,6 +234,19 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 				}
 				records = append(records, archive.Records()...)
 			}
+			if filter.IncludesProvider(media.YouTube) {
+				paths, workspaceError := operations.config.UserWorkspace(user)
+				if workspaceError != nil {
+					writeYouTubeError(writer, logger, workspaceError)
+					return
+				}
+				archive, readError := youtube.Read(request.Context(), paths.Root())
+				if readError != nil {
+					writeYouTubeError(writer, logger, readError)
+					return
+				}
+				records = append(records, archive.Records()...)
+			}
 			if export {
 				writer.Header().Set("Cache-Control", "no-store")
 				writer.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -292,41 +298,35 @@ func netflixMediaRecords(request *http.Request, workspace *netflixlibrary.Worksp
 	if err != nil {
 		return nil, err
 	}
-	cursor := ""
-	for {
-		page, err := workspace.Records(request.Context(), snapshot.Active.ID, cursor, media.MaxPageSize, netflixlibrary.ActivityFilter{})
+	result = make([]media.Record, 0, snapshot.Active.ActivityCount)
+	err = workspace.VisitActivities(request.Context(), snapshot.Active.ID, func(activity netflixlibrary.Activity) error {
+		value := media.Activity{Provider: media.Netflix, Kind: media.ActivityEntry, Title: activity.RawTitle, RawTitle: activity.RawTitle, SourceDate: activity.RawDate, Date: activity.DateISO, DatePrecision: media.CalendarDate, Completion: "unknown", ContentType: "content", ProfileType: "unknown", SearchTitle: activity.DerivedTitle, TitleIdentity: activity.TitleIdentity, MatchStatus: "not_enriched", Source: media.Source{File: "Viewing activity.csv", Row: activity.SourceRow, GenerationID: snapshot.Active.ID}}
+		value.ProfileLabel = label
+		suffix, found := strings.CutPrefix(activity.RawTitle, activity.DerivedTitle+": ")
+		if found {
+			parts := netflixEpisodeSuffix.FindStringSubmatch(suffix)
+			if len(parts) > 0 {
+				value.SeriesTitle = activity.DerivedTitle
+				value.SeasonNumber, _ = strconv.Atoi(parts[1])
+				value.EpisodeTitle = parts[2]
+			}
+		}
+		if activity.Match != nil {
+			value.MatchStatus = string(activity.Match.Status)
+		}
+		if activity.Metadata != nil {
+			metadata := activity.Metadata
+			value.Metadata = &media.Metadata{MediaType: string(metadata.MediaType), TMDBID: metadata.TMDBID, Title: metadata.MatchedTitle, Genres: metadata.Genres, OriginalLanguage: metadata.OriginalLanguage, RuntimeMinutes: metadata.RuntimeMinutes, ReleaseDate: metadata.ReleaseDate, IMDbID: metadata.IMDbID}
+		}
+		record, err := media.NewRecord(value)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, activity := range page.Records {
-			value := media.Activity{Provider: media.Netflix, Kind: media.ActivityEntry, Title: activity.RawTitle, RawTitle: activity.RawTitle, SourceDate: activity.RawDate, Date: activity.DateISO, DatePrecision: media.CalendarDate, Completion: "unknown", ContentType: "content", ProfileType: "unknown", SearchTitle: activity.DerivedTitle, TitleIdentity: activity.TitleIdentity, MatchStatus: "not_enriched", Source: media.Source{File: "Viewing activity.csv", Row: int(activity.Index) + 1, GenerationID: snapshot.Active.ID}}
-			value.ProfileLabel = label
-			suffix, found := strings.CutPrefix(activity.RawTitle, activity.DerivedTitle+": ")
-			if found {
-				parts := netflixEpisodeSuffix.FindStringSubmatch(suffix)
-				if len(parts) > 0 {
-					value.SeriesTitle = activity.DerivedTitle
-					value.SeasonNumber, _ = strconv.Atoi(parts[1])
-					value.EpisodeTitle = parts[2]
-				}
-			}
-			if activity.Match != nil {
-				value.MatchStatus = string(activity.Match.Status)
-			}
-			if activity.Metadata != nil {
-				metadata := activity.Metadata
-				value.Metadata = &media.Metadata{MediaType: string(metadata.MediaType), TMDBID: metadata.TMDBID, Title: metadata.MatchedTitle, Genres: metadata.Genres, OriginalLanguage: metadata.OriginalLanguage, RuntimeMinutes: metadata.RuntimeMinutes, ReleaseDate: metadata.ReleaseDate, IMDbID: metadata.IMDbID}
-			}
-			record, err := media.NewRecord(value)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, record)
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		cursor = page.NextCursor
+		result = append(result, record)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return result, nil
 }

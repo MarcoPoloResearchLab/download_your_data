@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -245,7 +246,8 @@ func TestPrimeHTTPAnalysisJoinsAcceptedNetflixIdentity(testContext *testing.T) {
 	}
 	var report media.Report
 	decodeResponse(testContext, getResponse(testContext, server.URL+"/api/viewing-history"), &report)
-	if len(report.Titles) != 1 || len(report.Titles[0].Providers) != 2 || report.Titles[0].ID != "tmdb:movie:2001" || report.Overview.RecordedSeconds != 120 {
+	if len(report.Titles) != 3 || len(report.Titles[0].Providers) != 2 || report.Titles[0].ID != "tmdb:movie:2001" || report.Titles[0].Activities != 4 ||
+		report.Overview.UniqueTitleCount != 1 || report.Overview.RecordedSeconds != 120 {
 		testContext.Fatalf("accepted shared identity or recorded time failed: %+v", report)
 	}
 	for query := range client.searchCallSnapshot() {
@@ -259,7 +261,7 @@ func TestPrimeHTTPAnalysisJoinsAcceptedNetflixIdentity(testContext *testing.T) {
 		testContext.Fatalf("accepted title history: %d %s", filtered.StatusCode, readBody(testContext, filtered))
 	}
 	decodeResponse(testContext, filtered, &titleHistory)
-	if titleHistory.Overview.ActivityCount != 2 {
+	if titleHistory.Overview.ActivityCount != 2 || len(titleHistory.Records) != 4 {
 		testContext.Fatal("shared title history missing records")
 	}
 	for _, record := range titleHistory.Records {
@@ -325,6 +327,47 @@ func TestMediaHTTPCombinesNetflixAndPrimeAndExportsEveryFilteredRecord(testConte
 	}
 	if len(rows) != 4 {
 		testContext.Fatalf("combined export rows=%d", len(rows))
+	}
+}
+
+func TestMediaHTTPNetflixTitleEntriesAcrossSourcePages(t *testing.T) {
+	config := testRuntimeConfig(t)
+	server := newAuthenticatedTestServer(t, config, newCrunchyrollTestHandler(t, config), defaultTestUserID)
+	const episode = "Synthetic Series: Season 1: Pilot,2/1/26,Synthetic Series\n"
+	const episodes = media.MaxPageSize + 1
+	source := "Title,Date,BaseTitle\n" + episode + ",2/1/26,Unknown\n" + strings.Repeat(episode, episodes-1)
+	activeID := stageNetflixHTTPImport(t, config, server.URL, source)
+	waitForHTTPSnapshot(t, server.URL, func(snapshot netflixlibrary.Snapshot) bool {
+		return snapshot.Active != nil && snapshot.Active.ID == activeID
+	})
+	endpoint := server.URL + viewingHistoryPath
+	var report media.Report
+	decodeResponse(t, getResponse(t, endpoint+"?provider=netflix"), &report)
+	if len(report.Titles) != 1 || report.Titles[0].Activities != episodes || report.Overview.ActivityCount != episodes {
+		t.Fatalf("title summary did not include all %d episodes", episodes)
+	}
+	query := url.Values{"provider": {"netflix"}, "title_id": {report.Titles[0].ID}, "limit": {"200"}}
+	rows := make(map[int]bool, episodes)
+	for pageNumber := 0; pageNumber < 2; pageNumber++ {
+		var page media.Report
+		decodeResponse(t, getResponse(t, endpoint+"?"+query.Encode()), &page)
+		if page.Revision != report.Revision || len(page.Records) != []int{media.MaxPageSize, 1}[pageNumber] {
+			t.Fatalf("title page %d changed the revision or count", pageNumber+1)
+		}
+		for _, record := range page.Records {
+			row := record.Source.Row
+			if row < 2 || row == 3 || row > episodes+2 || rows[row] || record.EpisodeTitle != "Pilot" {
+				t.Fatalf("invalid episode or source row: %+v", record)
+			}
+			rows[row] = true
+		}
+		if (page.NextCursor != "") != (pageNumber == 0) {
+			t.Fatalf("unexpected title entries cursor on page %d", pageNumber+1)
+		}
+		query.Set("cursor", page.NextCursor)
+	}
+	if len(rows) != episodes {
+		t.Fatalf("title pages covered %d of %d source rows", len(rows), episodes)
 	}
 }
 

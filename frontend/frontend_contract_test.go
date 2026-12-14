@@ -300,9 +300,9 @@ func validateFrontendCatalog(testContext *testing.T, data frontendDataContract, 
 		topic    *applicationGuideTopic
 	}
 	expectedTasks := map[string]catalogExpectation{
-		"netflix-viewing":             {provider: "netflix", section: "viewing-history", action: "viewing-history"},
-		"prime-video-viewing":         {provider: "amazon", section: "viewing-history", action: "viewing-history", topic: &applicationGuideTopic{ID: "prime-video", StepID: "request-category"}},
-		"youtube-history":             {provider: "youtube", section: "viewing-history"},
+		"netflix-viewing":             {provider: "netflix", section: "viewing-history", action: "netflix-import"},
+		"prime-video-viewing":         {provider: "amazon", section: "viewing-history", action: "prime-video-import", topic: &applicationGuideTopic{ID: "prime-video", StepID: "request-category"}},
+		"youtube-history":             {provider: "youtube", section: "viewing-history", action: "youtube-import"},
 		"crunchyroll-profile":         {provider: "crunchyroll", section: "viewing-history", action: "crunchyroll-import"},
 		"facebook-posts":              {provider: "facebook", section: "social-activity", topic: &applicationGuideTopic{ID: "posts-photos", StepID: "select-information"}},
 		"instagram-activity":          {provider: "instagram", section: "social-activity"},
@@ -340,7 +340,7 @@ func validateFrontendCatalog(testContext *testing.T, data frontendDataContract, 
 			testContext.Fatalf("locale %q catalog copy does not cover every section and entry", localeID)
 		}
 		for _, value := range []string{copy.Heading, copy.SearchLabel, copy.CategoriesLabel,
-			copy.NoResults, copy.FormatHelp, copy.ImportCSV, copy.CSVHeader, copy.CSVDetails} {
+			copy.NoResults, copy.FormatHelp, copy.CSVHeader, copy.CSVDetails} {
 			if strings.TrimSpace(value) == "" {
 				testContext.Fatalf("locale %q has incomplete catalog copy", localeID)
 			}

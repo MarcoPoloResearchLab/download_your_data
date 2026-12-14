@@ -42,7 +42,7 @@ func TestPrimeHTTPRejectsUnsafeArchivesAndMalformedRows(testContext *testing.T) 
 		{"parent path", unsafeArchive("../escaped.csv", []byte("untrusted contents")), http.StatusUnprocessableEntity, "unsafe_archive_path"},
 		{"absolute path", unsafeArchive("/escaped.csv", []byte("untrusted contents")), http.StatusUnprocessableEntity, "unsafe_archive_path"},
 		{"expansion ratio", unsafeArchive("large.txt", make([]byte, 2*1024*1024)), http.StatusRequestEntityTooLarge, "limit_exceeded"},
-		{"header", unsafeArchive("Your Prime Video Viewing Activity/Viewing History.csv", []byte("Title,Date\nSynthetic,2026-02-01\n")), http.StatusUnprocessableEntity, "invalid_header"},
+		{"header", unsafeArchive("Your Prime Video Viewing Activity/Viewing History.csv", []byte("Title\nSynthetic\n")), http.StatusUnprocessableEntity, "invalid_header"},
 	}
 	for key, value := range map[string]string{"Seconds Viewed": "-1", "Playback Start Datetime (UTC)": "not a date", "Is Autoplay": "maybe"} {
 		row := map[string]string{"Title": "Synthetic Film", "Playback Start Datetime (UTC)": "2026-02-02T01:00:00Z", "Seconds Viewed": "60", "Material Type Description": "Feature"}

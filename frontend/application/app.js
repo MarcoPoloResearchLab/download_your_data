@@ -8,8 +8,10 @@ import {CRUNCHYROLL_HEADER,clearMediaWorkspace,hydrateMediaWorkspace,renderMedia
 import {MEDIA_COPY} from './media-copy.js';
 import {
   GUIDE_ONLY_PROVIDER_IDS,
-  CRUNCHYROLL_IMPORT_HASH,
   CRUNCHYROLL_PROVIDER,
+  MEDIA_IMPORT_GUIDES,
+  MEDIA_IMPORT_PROVIDERS,
+  mediaImportHash,
   catalogHash,
   guideTopicHash,
   isWorkspaceRoute,
@@ -459,8 +461,10 @@ function render() {
   } else if (state.route.name === 'openai') {
     renderOpenAIWorkspace();
   } else if (state.route.name === VIEWING_HISTORY_ROUTE) {
-    setHeaderContext(MEDIA_COPY[state.locale].heading);
-    const workspace = renderMediaWorkspace(ui(), state.locale, render);
+    setHeaderContext('');
+    const importProvider = state.route.importProvider;
+    const instructions = importProvider ? renderMediaImportInstructions(importProvider) : null;
+    const workspace = renderMediaWorkspace(ui(), state.locale, render, importProvider, instructions);
     replaceApp(workspace);
     if (state.route.importProvider) {
       positionRouteTarget(workspace.querySelector(`[data-media-import="${state.route.importProvider}"]`));
@@ -475,8 +479,12 @@ function render() {
 }
 
 function renderWorkspaceGate(providerID) {
-  const provider = providerID === VIEWING_HISTORY_ROUTE ? {title:MEDIA_COPY[state.locale].heading} : localizedProvider(providerID);
-  setHeaderContext(provider.title);
+  const importProvider = state.route.name === VIEWING_HISTORY_ROUTE ? state.route.importProvider : undefined;
+  const importGuide = importProvider && MEDIA_IMPORT_GUIDES[importProvider];
+  const importLabel = importGuide && localized().catalog.entries[importGuide.entry].service;
+  const provider = importGuide ? localizedProvider(importGuide.provider)
+    : providerID === VIEWING_HISTORY_ROUTE ? {title:MEDIA_COPY[state.locale].heading} : localizedProvider(providerID);
+  setHeaderContext(providerID === VIEWING_HISTORY_ROUTE ? '' : provider.title);
   const root = element('div', {class: 'workspace-gate'});
   const heading = element('div', {class: 'page-heading'});
   const copy = element('div');
@@ -486,8 +494,8 @@ function renderWorkspaceGate(providerID) {
       href: '#catalog',
       text: `← ${ui().back_catalog}`
     }),
-    element('p', {class: 'page-kicker', text: ui().private_workspace}),
-    element('h1', {text: provider.title})
+    importProvider ? null : element('p', {class: 'page-kicker', text: ui().private_workspace}),
+    element('h1', {text: importProvider ? `${ui().import} · ${importLabel}` : provider.title})
   );
   heading.append(copy);
 
@@ -529,7 +537,7 @@ function renderWorkspaceGate(providerID) {
       })
     );
   }
-  root.append(heading, panel);
+  root.append(heading, ...(importProvider ? [renderMediaImportInstructions(importProvider)] : []), panel);
   replaceApp(root);
 }
 
@@ -546,7 +554,7 @@ function renderCatalog() {
   const heading = element('div', {class: 'page-heading'});
   heading.append(element('h1', {text: copy.heading}));
   if (authenticated) {
-    const workspaceLabel = MEDIA_COPY[state.locale].heading;
+    const workspaceLabel = ui().data_analysis;
     heading.append(element('a', {
       class: 'button button-primary',
       href: CATALOG_ACTION_HASHES[VIEWING_HISTORY_ROUTE],
@@ -646,12 +654,13 @@ function renderCatalogCard({entry, definition, service, label}, copy, authentica
   const publicLabel = definition.surface === 'format'
     ? copy.format_help
     : definition.catalog_path.startsWith('/tools/') ? ui().open : ui().view_guide;
+  const mediaImport = entry.action?.endsWith('-import');
   card.append(
     mark,
     element('h3', {class: 'provider-name', slot: 'title', text: service}),
     element('div', {class: 'provider-summary', slot: 'summary'},
       element('p', {text: label}),
-      element('a', {
+      mediaImport ? null : element('a', {
         class: 'provider-card-guide',
         href: entry.topic ? guideTopicHash(definition.catalog_path, entry.topic.id) : definition.catalog_path,
         'aria-label': `${publicLabel} · ${service} · ${label}`,
@@ -659,10 +668,10 @@ function renderCatalogCard({entry, definition, service, label}, copy, authentica
       })
     )
   );
-  if (authenticated && entry.action) {
-    const actionLabel = entry.action === 'crunchyroll-import' ? copy.import_csv : ui().data_analysis;
+  if (mediaImport || (authenticated && entry.action)) {
+    const actionLabel = mediaImport ? ui().import : ui().data_analysis;
     card.append(element('a', {
-      class: 'button button-primary provider-analysis-action',
+      class: `button button-primary ${mediaImport ? 'provider-import-action' : 'provider-analysis-action'}`,
       slot: 'actions',
       href: CATALOG_ACTION_HASHES[entry.action],
       'aria-label': `${actionLabel} · ${service} · ${label}`,
@@ -691,7 +700,6 @@ function renderGuide(providerID, topicID) {
   }
   setHeaderContext(provider.title);
   const format = providerDefinition(providerID).surface === 'format';
-  const catalogCopy = localized().catalog;
   const root = element('div', {class: 'guide'});
   const heading = element('div', {class: 'page-heading'});
   const copy = element('div');
@@ -705,34 +713,48 @@ function renderGuide(providerID, topicID) {
     element('p', {class: 'lede', text: provider.intro})
   );
   heading.append(copy);
-  if (state.sharedAuthStatus === 'authenticated' && (format || WORKSPACE_PROVIDER_IDS.includes(providerID))) {
+  const mediaProvider = providerID === 'amazon' && topicID === 'prime-video' ? 'prime-video'
+    : Object.hasOwn(MEDIA_IMPORT_GUIDES, providerID) ? providerID : undefined;
+  if (mediaProvider || (state.sharedAuthStatus === 'authenticated' && WORKSPACE_PROVIDER_IDS.includes(providerID))) {
     const actions = element('div', {class: 'page-heading-actions'});
-    actions.append(format
+    actions.append(mediaProvider
       ? element('a', {
-        href: CRUNCHYROLL_IMPORT_HASH,
-        class: 'button button-primary provider-analysis-action',
-        text: catalogCopy.import_csv
+        href: mediaImportHash(mediaProvider),
+        class: 'button button-primary provider-import-action',
+        text: ui().import
       })
       : actionButton(ui().open, {
-        'data-route': providerID === 'netflix' ? VIEWING_HISTORY_ROUTE : providerID,
+        'data-route': providerID,
         class: 'button button-primary'
       }));
     heading.append(actions);
   }
 
+  const section = renderGuideInstructions(providerID, topicID);
+  root.append(heading, section);
+  replaceApp(root);
+  if (topicID) positionRouteTarget(section.querySelector('[aria-current="step"]'));
+}
+
+function renderMediaImportInstructions(providerID) {
+  const guide = MEDIA_IMPORT_GUIDES[providerID];
+  return renderGuideInstructions(guide.provider, guide.topic);
+}
+
+function renderGuideInstructions(providerID, topicID) {
+  const provider = localizedProvider(providerID);
+  const catalogCopy = localized().catalog;
   const section = element('section', {
     id: provider.id,
     class: 'panel panel-raised guide-card'
   });
-  if (format) {
+  if (providerDefinition(providerID).surface === 'format') {
     section.append(
       element('h2', {text: catalogCopy.csv_header}),
       element('pre', {class: 'guide-csv-header'}, element('code', {text: CRUNCHYROLL_HEADER.join(',')})),
       element('p', {class: 'panel-copy', text: catalogCopy.csv_details})
     );
-    root.append(heading, section);
-    replaceApp(root);
-    return;
+    return section;
   }
   const topic = topicID && state.data.catalog.entries.find(
     (entry) => entry.provider === providerID && entry.topic?.id === topicID
@@ -767,9 +789,7 @@ function renderGuide(providerID, topicID) {
   if (provider.note) {
     section.append(element('p', {class: 'panel-copy', text: provider.note}));
   }
-  root.append(heading, section);
-  replaceApp(root);
-  if (topic) positionRouteTarget(section.querySelector('[aria-current="step"]'));
+  return section;
 }
 
 function renderInstructionSteps(provider, topic, topicHint) {
@@ -1207,7 +1227,9 @@ function updateChrome() {
 }
 
 function setHeaderContext(value) {
-  document.querySelector('#header-context').textContent = value;
+  const context = document.querySelector('#header-context');
+  context.textContent = value;
+  context.toggleAttribute('hidden', !value);
 }
 
 function initialLocale() {
@@ -1366,8 +1388,19 @@ function validateAppData(data) {
     const mediaKeys = Object.keys(MEDIA_COPY.en);
     if (Object.keys(mediaCopy).length!==mediaKeys.length) throw new Error('media copy keys differ');
     for (const key of mediaKeys) {
-      assertString(mediaCopy[key], `media copy.${locale}.${key}`);
-      if (!mediaCopy[key].trim()) throw new Error('media copy is empty');
+      const providerKeys = {
+        unavailableSources: ['crunchyroll', 'youtube'],
+        importFormats: MEDIA_IMPORT_PROVIDERS
+      }[key];
+      const values = providerKeys ? mediaCopy[key] : {[key]: mediaCopy[key]};
+      assertObject(values, `media copy.${locale}.${key}`);
+      const expectedKeys = providerKeys || [key];
+      if (Object.keys(values).length !== expectedKeys.length)
+        throw new Error('media provider copy keys differ');
+      for (const name of expectedKeys) {
+        assertString(values[name], `media copy.${locale}.${key}.${name}`);
+        if (!values[name].trim()) throw new Error('media copy is empty');
+      }
     }
     const strings = data.strings[locale];
     assertObject(strings, `strings.${locale}`);

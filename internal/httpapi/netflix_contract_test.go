@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/product"
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/media"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix"
 	netflixlibrary "github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/library"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/tmdb"
@@ -107,7 +108,7 @@ func TestNetflixHTTPImportsQueriesRestartsAndDeletesLocalGeneration(
 		server.URL+netflixGenerationsPath+"/"+generationID+"/viewing-activity",
 		http.MethodPut,
 		"text/csv; charset=utf-8",
-		httpSyntheticViewingCSV,
+		httpMappedViewingCSV,
 	)
 	if uploadResponse.StatusCode != http.StatusAccepted {
 		testContext.Fatalf("upload status = %d; body=%s", uploadResponse.StatusCode, readBody(testContext, uploadResponse))
@@ -124,6 +125,7 @@ func TestNetflixHTTPImportsQueriesRestartsAndDeletesLocalGeneration(
 	)
 	if ready.Active.ActivityCount != 4 ||
 		ready.Active.UniqueTitleCount != 3 ||
+		ready.Active.ExcludedUntitledRows != 1 ||
 		ready.Active.AnalysisLevel != netflixlibrary.AnalysisLevelLocal {
 		testContext.Fatalf("unexpected ready HTTP generation: %+v", ready.Active)
 	}
@@ -234,8 +236,24 @@ func TestNetflixHTTPImportsQueriesRestartsAndDeletesLocalGeneration(
 	restartedSnapshot := requestNetflixSnapshot(testContext, restartedServer.URL)
 	if restartedSnapshot.Active == nil ||
 		restartedSnapshot.Active.ID != generationID ||
-		restartedSnapshot.Active.State != netflixlibrary.GenerationStateReady {
+		restartedSnapshot.Active.State != netflixlibrary.GenerationStateReady ||
+		restartedSnapshot.Active.ExcludedUntitledRows != 1 {
 		testContext.Fatalf("HTTP restart lost active generation: %+v", restartedSnapshot)
+	}
+	titleReport := getResponse(testContext, restartedServer.URL+viewingHistoryPath+"?provider=netflix")
+	if titleReport.StatusCode != http.StatusOK {
+		testContext.Fatalf("viewing history status = %d", titleReport.StatusCode)
+	}
+	var report media.Report
+	decodeResponse(testContext, titleReport, &report)
+	var originalRow int
+	for _, record := range report.Records {
+		if record.RawTitle == "Synthetic Series: Season 1: First" {
+			originalRow = record.Source.Row
+		}
+	}
+	if report.Overview.ActivityCount != 4 || originalRow != 4 {
+		testContext.Fatalf("viewing history after restart = %d activities, original episode row %d", report.Overview.ActivityCount, originalRow)
 	}
 
 	activeDelete := mutateNetflix(
@@ -284,14 +302,31 @@ func TestNetflixHTTPImportsQueriesRestartsAndDeletesLocalGeneration(
 		testContext.Fatalf("HTTP provider deletion left data: %+v", deleted)
 	}
 	if strings.Contains(logOutput.String(), "Synthetic Film") ||
-		strings.Contains(logOutput.String(), httpSyntheticViewingCSV) {
+		strings.Contains(logOutput.String(), httpMappedViewingCSV) {
 		testContext.Fatalf("HTTP logs exposed private Netflix data: %s", logOutput.String())
 	}
 }
 
-func TestNetflixHTTPInvalidCSVFailsTypedWithoutSourceOrActiveData(
-	testContext *testing.T,
-) {
+func TestNetflixHTTPInvalidCSVFailsTypedWithoutSourceOrActiveData(testContext *testing.T) {
+	testCases := []struct {
+		name string
+		csv  string
+		code netflixlibrary.ErrorCode
+		row  int
+	}{
+		{"no second column", "Title\nPrivate Failure Title\n", netflixlibrary.ErrorInvalidHeader, 1},
+		{"untitled row before minimum year", "Title,Date,BaseTitle\nExample,1/1/26,Example\n,1/1/70,Unknown\n", netflixlibrary.ErrorInvalidDate, 3},
+		{"untitled row after current date", "Title,Date,BaseTitle\nExample,1/1/26,Example\n,1/1/68,Unknown\n", netflixlibrary.ErrorInvalidDate, 3},
+	}
+	for _, testCase := range testCases {
+		testContext.Run(testCase.name, func(testContext *testing.T) {
+			testRejectedNetflixCSV(testContext, testCase.csv, testCase.code, testCase.row)
+		})
+	}
+}
+
+func testRejectedNetflixCSV(testContext *testing.T, source string, expectedCode netflixlibrary.ErrorCode, expectedRow int) {
+	testContext.Helper()
 	config := testRuntimeConfig(testContext)
 	handler, handlerError := newApplicationHandler(
 		config,
@@ -321,7 +356,7 @@ func TestNetflixHTTPInvalidCSVFailsTypedWithoutSourceOrActiveData(
 		server.URL+netflixGenerationsPath+"/"+generationID+"/viewing-activity",
 		http.MethodPut,
 		"text/csv",
-		"Title,Wrong\nPrivate Failure Title,1/1/26\n",
+		source,
 	)
 	if uploadResponse.StatusCode != http.StatusAccepted {
 		testContext.Fatalf("invalid CSV stage status = %d", uploadResponse.StatusCode)
@@ -331,15 +366,17 @@ func TestNetflixHTTPInvalidCSVFailsTypedWithoutSourceOrActiveData(
 		testContext,
 		server.URL,
 		func(snapshot netflixlibrary.Snapshot) bool {
-			return snapshot.LatestFailed != nil &&
-				snapshot.LatestFailed.ID == generationID
+			return (snapshot.LatestFailed != nil && snapshot.LatestFailed.ID == generationID) ||
+				(snapshot.Active != nil && snapshot.Active.ID == generationID)
 		},
 	)
 	if failed.Active != nil ||
 		failed.Building != nil ||
+		failed.LatestFailed == nil ||
 		failed.LatestFailed.Failure == nil ||
-		failed.LatestFailed.Failure.Code != netflixlibrary.ErrorInvalidHeader {
-		testContext.Fatalf("invalid CSV state = %+v", failed)
+		failed.LatestFailed.Failure.Code != expectedCode ||
+		failed.LatestFailed.Failure.Row != expectedRow {
+		testContext.Fatalf("wanted %s at row %d, got state %+v", expectedCode, expectedRow, failed)
 	}
 	sourcePath := filepath.Join(
 		testUserWorkspace(testContext, config, defaultTestUserID).Root().Path(),
@@ -741,6 +778,14 @@ Synthetic Film,1/1/26
 Synthetic Series: Season 1: First,1/2/26
 Synthetic Series: Season 1: Second,2/2/26
 Another Film,2/3/26
+`
+
+const httpMappedViewingCSV = `ReleaseDate," BaseTitle "," date ",Description," Title "
+1/1/24,Synthetic Film,1/1/26,"Fixture, optional detail",Synthetic Film
+1/1/24,Unknown,1/2/26,,
+1/1/24,Synthetic Series,1/2/26,,Synthetic Series: Season 1: First
+1/1/24,Synthetic Series,2/2/26,,Synthetic Series: Season 1: Second
+1/1/24,Another Film,2/3/26,,
 `
 
 type httpMetadataClient struct {

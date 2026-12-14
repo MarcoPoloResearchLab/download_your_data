@@ -169,7 +169,7 @@ async page => {
         await page.locator(`[data-language="${locale}"]`).click();
         const cards = await page.locator('.provider-card').evaluateAll((nodes) => nodes.map((card) => {
           const bounds = card.getBoundingClientRect();
-          const action = card.querySelector('.provider-analysis-action');
+          const action = card.querySelector('.provider-analysis-action,.provider-import-action');
           const actionBounds = action?.getBoundingClientRect();
           const titleBounds = card.querySelector('.provider-name').getBoundingClientRect();
           return {
@@ -182,7 +182,7 @@ async page => {
           };
         }));
         const analysisCards = cards.filter((card) => card.top !== null);
-        assert(analysisCards.map((card) => card.id).sort().join(',') === 'amazon,crunchyroll,netflix,openai', 'private actions belong to the four supported archive entries');
+        assert(analysisCards.map((card) => card.id).sort().join(',') === 'amazon,crunchyroll,netflix,openai,youtube', 'catalog offers imports for the four viewing-history providers and private conversation analysis');
         assert(Math.max(...analysisCards.map((card) => card.top)) - Math.min(...analysisCards.map((card) => card.top)) <= 1, `analysis actions have one top inset at ${width}/${locale}: ${JSON.stringify(analysisCards)}`);
         assert(Math.max(...analysisCards.map((card) => card.right)) - Math.min(...analysisCards.map((card) => card.right)) <= 1, `analysis actions have one right inset at ${width}/${locale}`);
         assert(analysisCards.every((card) => !card.overlapsTitle), `analysis actions do not overlap titles at ${width}/${locale}`);
@@ -222,11 +222,21 @@ async page => {
   await setSharedAuth(false);
   await assertAnalysisActionsHidden('when signed out');
 
-  const netflixGuide = page.locator('.provider-card[data-provider-id="netflix"] .provider-card-guide');
+  const netflixGuide = page.locator('.provider-card[data-provider-id="netflix"] .provider-import-action');
   await netflixGuide.focus();
   await netflixGuide.press('Enter');
   await page.locator('#netflix').waitFor();
-  assert(await page.evaluate(() => location.hash) === '#guide/netflix', 'provider guide keeps keyboard navigation');
+  assert(await page.evaluate(() => location.hash) === '#app/viewing-history?import=netflix', 'platform import keeps keyboard navigation to public instructions');
+  for (const [provider, guide] of [['netflix','netflix'],['prime-video','amazon'],['crunchyroll','crunchyroll'],['youtube','youtube']]) {
+    await route(`#app/viewing-history?import=${provider}`, `.workspace-gate #${guide}`);
+    assert(await page.locator('.workspace-gate h1').count()===1,'platform import has one page heading');
+    assert(await page.locator('.workspace-gate input[type="file"]').count()===0,'public import instructions keep upload controls behind sign-in');
+    assert(!await page.locator('#header-context').isVisible(),'platform import removes the duplicate header title');
+    if(provider==='youtube') {
+      const instructions=await page.locator('#youtube').innerText();
+      assert(instructions.includes('JSON')&&instructions.includes('ZIP'),'YouTube instructions select the supported export format');
+    }
+  }
   await route('#catalog', '.catalog');
 
   assert(
@@ -247,15 +257,17 @@ async page => {
   const catalogDestinations = await page.locator('.provider-card').evaluateAll(cards => cards.map(card => ({
     entry: card.getAttribute('data-entry-id'),
     provider: card.getAttribute('data-provider-id'),
-    href: card.querySelector('.provider-card-guide')?.getAttribute('href')
+    href: card.querySelector('.provider-card-guide,.provider-import-action')?.getAttribute('href')
   })));
   assert(
-    catalogDestinations.every(({provider,href}) => {
+    catalogDestinations.every(({entry,provider,href}) => {
+      const imports={'netflix-viewing':'netflix','prime-video-viewing':'prime-video','youtube-history':'youtube','crunchyroll-profile':'crunchyroll'};
+      if(imports[entry]) return href===`#app/viewing-history?import=${imports[entry]}`;
       if (provider === 'google-authenticator') return href === '/tools/google-authenticator/';
       if (provider === 'apple-passwords') return href === '/tools/password-merger/';
       return href === `#guide/${provider}` || href?.startsWith(`#guide/${provider}?topic=`);
     }),
-    'every catalog entry keeps a public canonical guide or working tool destination'
+    'every catalog entry opens platform import instructions, a guide, or a working tool'
   );
   assert(
     await page.locator('.provider-card[data-provider-id="google-authenticator"] a[href="/tools/google-authenticator/"]').count() === 1,
@@ -295,9 +307,9 @@ async page => {
   await page.waitForFunction(() => document.querySelectorAll('.provider-card').length === 1 && document.querySelector('.provider-card')?.getAttribute('data-entry-id') === 'amazon-orders');
   await catalogSearch.fill('nEtFlIx');
   await page.waitForFunction(() => document.querySelectorAll('.provider-card').length === 1 && document.querySelector('.provider-card')?.getAttribute('data-entry-id') === 'netflix-viewing');
-  await page.locator('.provider-card[data-entry-id="netflix-viewing"] .provider-card-guide').click();
+  await page.locator('.provider-card[data-entry-id="netflix-viewing"] .provider-import-action').click();
   await page.locator('#netflix').waitFor();
-  await page.locator('.guide .back-link[href="#catalog"]').click();
+  await page.locator('.workspace-gate .back-link[href="#catalog"]').click();
   await page.locator('.catalog').waitFor();
   assert(
     await catalogSearch.inputValue() === 'nEtFlIx' &&
@@ -411,14 +423,14 @@ async page => {
   );
   for (const [entryID, href] of [
     ['amazon-orders', '#guide/amazon?topic=your-orders'],
-    ['prime-video-viewing', '#guide/amazon?topic=prime-video'],
+    ['prime-video-viewing', '#app/viewing-history?import=prime-video'],
     ['facebook-posts', '#guide/facebook?topic=posts-photos'],
     ['facebook-messages', '#guide/facebook?topic=messages'],
-    ['crunchyroll-profile', '#guide/crunchyroll']
+    ['crunchyroll-profile', '#app/viewing-history?import=crunchyroll']
   ]) {
     await route('#catalog', '.catalog');
     assert(
-      await page.locator(`.provider-card[data-entry-id="${entryID}"] .provider-card-guide`).getAttribute('href') === href,
+      await page.locator(`.provider-card[data-entry-id="${entryID}"] :is(.provider-card-guide,.provider-import-action)`).getAttribute('href') === href,
       `${entryID} opens its relevant public guide topic`
     );
   }
@@ -630,6 +642,7 @@ async page => {
     'authenticated lifecycle did not make the required protected requests'
   );
 
+  await route('#app/viewing-history?import=netflix', '[data-media-import="netflix"]');
   await page.locator('#media-files').setInputFiles(validCSV);
   const readySnapshot = await waitForSnapshot(
     (value) => value.active_generation?.state === 'ready',
@@ -639,6 +652,8 @@ async page => {
     readySnapshot.active_generation.analysis_level === 'local',
     'Netflix import did not produce the private base analysis generation'
   );
+  await page.locator('.media-import-status').waitFor();
+  await route('#app/viewing-history', '.media-workspace .media-filters');
   await page.getByRole('tab', {name: 'Overview'}).waitFor();
   assert(await page.locator('.media-workspace [role=alert]').count() === 1, 'unavailable title analysis must retain the raw report and show an analysis error');
   await page.waitForFunction(expected => document.querySelector('[data-media-kpi="activities"]')?.textContent === String(expected),readySnapshot.active_generation.activity_count);
@@ -685,34 +700,38 @@ async page => {
   assert(await viewingHistoryShortcut.isVisible(), 'sign-in reveals the viewing history shortcut');
   await assertAnalysisActionLayout();
   assert(
-    JSON.stringify((await catalogAnalysisActions.allTextContents()).map(text => text.trim()).sort()) ===
-      JSON.stringify(['Data analysis', 'Data analysis', 'Data analysis', 'Import CSV']),
-    'catalog offers analysis for three workflows and CSV import for Crunchyroll'
+    JSON.stringify((await catalogAnalysisActions.allTextContents()).map(text => text.trim())) ===
+      JSON.stringify(['Data analysis']) && await page.locator('.catalog .provider-import-action').count()===4,
+    'catalog offers four platform imports and conversation analysis'
   );
   for (const [entryID, routeName, expectedHash] of [
-    ['netflix-viewing', 'viewing-history', '#app/viewing-history'],
+    ['netflix-viewing', 'viewing-history', '#app/viewing-history?import=netflix'],
     ['openai-conversations', 'openai', '#app/openai'],
-    ['prime-video-viewing', 'viewing-history', '#app/viewing-history'],
+    ['prime-video-viewing', 'viewing-history', '#app/viewing-history?import=prime-video'],
+    ['youtube-history', 'viewing-history', '#app/viewing-history?import=youtube'],
     ['crunchyroll-profile', 'viewing-history', '#app/viewing-history?import=crunchyroll']
   ]) {
     await page.locator(
-      `.provider-card[data-entry-id="${entryID}"] .provider-analysis-action`
+      `.provider-card[data-entry-id="${entryID}"] :is(.provider-analysis-action,.provider-import-action)`
     ).click();
     await page.locator(routeName === 'openai' ? '.openai-workspace' : '.media-workspace').waitFor();
     assert(
       await page.evaluate(() => location.hash) === expectedHash,
       `${entryID} opens the expected private workspace`
     );
-    if (entryID === 'crunchyroll-profile') {
-      const importButton = page.getByRole('button', {name: 'Crunchyroll CSV', exact: true});
+    if (routeName === 'viewing-history') {
+      const importButton = page.locator('[data-media-import]');
       await importButton.waitFor();
-      assert(await importButton.evaluate(button => button === document.activeElement), 'Crunchyroll catalog import focuses its file button with existing history');
+      assert(await importButton.evaluate(button => button === document.activeElement), 'catalog import focuses its platform file picker');
+      assert(await importButton.evaluate(button=>Boolean(button.compareDocumentPosition(document.querySelector('.media-import-actions a'))&Node.DOCUMENT_POSITION_FOLLOWING)),'platform upload precedes its dashboard action');
+      assert(await page.locator('.media-upload').count()===0,'platform import contains a redundant upload panel');
+      assert(await page.locator('.media-workspace .guide-card').count()===1,'platform import includes its export instructions');
     }
     await route('#catalog', '.catalog');
   }
   await route('#guide/netflix', '#netflix');
   assert(
-    await page.locator('.guide .page-heading [data-route="viewing-history"]').isVisible(),
+    await page.locator('.guide .page-heading a[href="#app/viewing-history?import=netflix"]').isVisible(),
     'sign-in reveals the private launch action on the guide'
   );
   await route('#catalog', '.catalog');

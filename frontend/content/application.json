@@ -906,22 +906,22 @@
           "intro": "Export your YouTube and YouTube Music data via Google Takeout.",
           "steps": [
             {
-              "text": "Open the Google Takeout page for YouTube data exports and sign in.",
+              "text": "Open Google Takeout and sign in to the Google account whose YouTube history you want to import.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Google Takeout YouTube and YouTube Music selection"
             },
             {
-              "text": "Confirm that YouTube and YouTube Music is the selected product; use its data-options control to refine the scope.",
+              "text": "Select YouTube and YouTube Music. Open All YouTube data included and keep only history selected.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Google Takeout YouTube and YouTube Music selection"
             },
             {
-              "text": "Click Next step.",
+              "text": "Open Multiple formats, select JSON for history, and click Next step.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Google Takeout YouTube and YouTube Music selection"
             },
             {
-              "text": "Choose the delivery method; Send download link via email keeps the archive out of a connected external destination.",
+              "text": "Choose Send download link via email as the delivery method.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Google Takeout YouTube export destination, frequency, and file options"
             },
@@ -931,12 +931,12 @@
               "alt": "Google Takeout YouTube export destination, frequency, and file options"
             },
             {
-              "text": "Choose the file type and maximum file size; larger exports are split into multiple archives.",
+              "text": "Choose ZIP as the file type and select the maximum archive size.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Google Takeout YouTube export destination, frequency, and file options"
             },
             {
-              "text": "Click Create export. Google emails you when the archive is ready.",
+              "text": "Click Create export. When Google emails the download link, download the ZIP and choose it on this import page.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Google Takeout YouTube export destination, frequency, and file options"
             }
@@ -1142,7 +1142,6 @@
         "search_label": "Search by service or data type",
         "categories_label": "Data categories",
         "no_results": "No matching services or data types.",
-        "import_csv": "Import CSV",
         "csv_header": "CSV header",
         "format_help": "CSV format",
         "csv_details": "Use UTF-8 CSV with YYYY-MM-DD dates and one visible profile-history entry per row. Set format to Episode, Movie, or Theatrical special and include an HTTPS Crunchyroll watch link.",
@@ -1969,22 +1968,22 @@
           "intro": "Exporta YouTube y YouTube Music con Google Takeout.",
           "steps": [
             {
-              "text": "Abre la página de Google Takeout para exportar datos de YouTube e inicia sesión.",
+              "text": "Abre Google Takeout e inicia sesión en la cuenta de Google cuyo historial de YouTube quieres importar.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Selección de YouTube y YouTube Music en Google Takeout"
             },
             {
-              "text": "Confirma que YouTube y YouTube Music sea el producto seleccionado; usa su control de opciones para ajustar el contenido.",
+              "text": "Selecciona YouTube y YouTube Music. Abre Todos los datos de YouTube incluidos y selecciona solo el historial.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Selección de YouTube y YouTube Music en Google Takeout"
             },
             {
-              "text": "Pulsa Siguiente paso.",
+              "text": "Abre Varios formatos, selecciona JSON para el historial y pulsa Siguiente paso.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Selección de YouTube y YouTube Music en Google Takeout"
             },
             {
-              "text": "Elige el método de entrega; Enviar enlace de descarga por correo mantiene el archivo fuera de un destino externo conectado.",
+              "text": "Elige Enviar enlace de descarga por correo como método de entrega.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Destino, frecuencia y opciones de archivo para YouTube en Google Takeout"
             },
@@ -1994,12 +1993,12 @@
               "alt": "Destino, frecuencia y opciones de archivo para YouTube en Google Takeout"
             },
             {
-              "text": "Elige el tipo y el tamaño máximo del archivo; las exportaciones mayores se dividen en varios archivos.",
+              "text": "Elige ZIP como tipo de archivo y selecciona el tamaño máximo.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Destino, frecuencia y opciones de archivo para YouTube en Google Takeout"
             },
             {
-              "text": "Pulsa Crear exportación. Google te enviará un correo cuando esté lista.",
+              "text": "Pulsa Crear exportación. Cuando recibas el enlace de Google, descarga el ZIP y selecciónalo en esta página de importación.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Destino, frecuencia y opciones de archivo para YouTube en Google Takeout"
             }
@@ -2205,7 +2204,6 @@
         "search_label": "Busca por servicio o tipo de datos",
         "categories_label": "Categorías de datos",
         "no_results": "No hay servicios ni tipos de datos que coincidan.",
-        "import_csv": "Importar CSV",
         "csv_header": "Cabecera del CSV",
         "format_help": "Formato CSV",
         "csv_details": "Usa un CSV UTF-8 con fechas YYYY-MM-DD y una entrada del historial visible del perfil por fila. Usa Episode, Movie o Theatrical special en format e incluye un enlace HTTPS de reproducción de Crunchyroll.",
@@ -3033,22 +3031,22 @@
           "intro": "Exportez YouTube/YouTube Music via Google Takeout.",
           "steps": [
             {
-              "text": "Ouvrez la page Google Takeout d’exportation des données YouTube et connectez-vous.",
+              "text": "Ouvrez Google Takeout et connectez-vous au compte Google dont vous souhaitez importer l’historique YouTube.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Sélection YouTube et YouTube Music dans Google Takeout"
             },
             {
-              "text": "Vérifiez que YouTube et YouTube Music est le produit sélectionné ; utilisez son contrôle d’options pour préciser le contenu.",
+              "text": "Sélectionnez YouTube et YouTube Music. Ouvrez Toutes les données YouTube sont incluses et sélectionnez uniquement l’historique.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Sélection YouTube et YouTube Music dans Google Takeout"
             },
             {
-              "text": "Cliquez sur Étape suivante.",
+              "text": "Ouvrez Plusieurs formats, choisissez JSON pour l’historique, puis cliquez sur Étape suivante.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Sélection YouTube et YouTube Music dans Google Takeout"
             },
             {
-              "text": "Choisissez le mode d’envoi ; Envoyer le lien de téléchargement par e-mail évite de placer l’archive dans une destination externe connectée.",
+              "text": "Choisissez Envoyer le lien de téléchargement par e-mail comme mode d’envoi.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Destination, fréquence et options de fichier YouTube dans Google Takeout"
             },
@@ -3058,12 +3056,12 @@
               "alt": "Destination, fréquence et options de fichier YouTube dans Google Takeout"
             },
             {
-              "text": "Choisissez le type et la taille maximale du fichier ; les exportations plus volumineuses sont divisées en plusieurs archives.",
+              "text": "Choisissez ZIP comme type de fichier et sélectionnez la taille maximale.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Destination, fréquence et options de fichier YouTube dans Google Takeout"
             },
             {
-              "text": "Cliquez sur Créer une exportation. Google vous envoie un e-mail lorsqu’elle est prête.",
+              "text": "Cliquez sur Créer une exportation. Lorsque Google vous envoie le lien, téléchargez le ZIP et sélectionnez-le sur cette page d’importation.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Destination, fréquence et options de fichier YouTube dans Google Takeout"
             }
@@ -3269,7 +3267,6 @@
         "search_label": "Rechercher par service ou type de données",
         "categories_label": "Catégories de données",
         "no_results": "Aucun service ni type de données ne correspond.",
-        "import_csv": "Importer un CSV",
         "csv_header": "En-tête du CSV",
         "format_help": "Format CSV",
         "csv_details": "Utilisez un CSV UTF-8, des dates YYYY-MM-DD et une entrée de l’historique visible du profil par ligne. Indiquez Episode, Movie ou Theatrical special dans format et ajoutez un lien HTTPS de lecture Crunchyroll.",
@@ -4100,17 +4097,17 @@
           "intro": "Экспорт YouTube/YouTube Music через Google Takeout.",
           "steps": [
             {
-              "text": "Откройте страницу Google Takeout для экспорта данных YouTube и войдите в аккаунт.",
+              "text": "Откройте Google Takeout и войдите в аккаунт Google, из которого хотите импортировать историю YouTube.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Выбор YouTube и YouTube Music в Google Takeout"
             },
             {
-              "text": "Убедитесь, что выбран продукт «YouTube и YouTube Music»; настройте состав данных с помощью его параметров.",
+              "text": "Выберите «YouTube и YouTube Music». Откройте список данных для экспорта и оставьте только историю.",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Выбор YouTube и YouTube Music в Google Takeout"
             },
             {
-              "text": "Нажмите «Следующий шаг».",
+              "text": "Откройте список форматов, выберите формат JSON для истории и нажмите «Следующий шаг».",
               "screenshot_id": "youtube-takeout-selection",
               "alt": "Выбор YouTube и YouTube Music в Google Takeout"
             },
@@ -4125,12 +4122,12 @@
               "alt": "Способ доставки, частота и параметры файлов YouTube в Google Takeout"
             },
             {
-              "text": "Выберите тип и максимальный размер файла; более крупный экспорт будет разделён на несколько архивов.",
+              "text": "Выберите тип файла ZIP и укажите максимальный размер архива.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Способ доставки, частота и параметры файлов YouTube в Google Takeout"
             },
             {
-              "text": "Нажмите «Создать экспорт». Google отправит письмо, когда архив будет готов.",
+              "text": "Нажмите «Создать экспорт». Когда Google пришлёт ссылку, скачайте ZIP-архив и выберите его на странице импорта YouTube.",
               "screenshot_id": "youtube-takeout-export-options",
               "alt": "Способ доставки, частота и параметры файлов YouTube в Google Takeout"
             }
@@ -4336,7 +4333,6 @@
         "search_label": "Поиск по сервису или типу данных",
         "categories_label": "Категории данных",
         "no_results": "Подходящие сервисы и типы данных не найдены.",
-        "import_csv": "Импортировать CSV",
         "csv_header": "Заголовок CSV",
         "format_help": "Формат CSV",
         "csv_details": "Используйте CSV в кодировке UTF-8, даты YYYY-MM-DD и одну запись из видимой истории профиля в каждой строке. В поле format укажите Episode, Movie или Theatrical special и добавьте ссылку HTTPS на просмотр в Crunchyroll.",
@@ -4550,7 +4546,7 @@
         "id": "netflix-viewing",
         "provider": "netflix",
         "section": "viewing-history",
-        "action": "viewing-history"
+        "action": "netflix-import"
       },
       {
         "id": "prime-video-viewing",
@@ -4560,12 +4556,13 @@
           "id": "prime-video",
           "step_id": "request-category"
         },
-        "action": "viewing-history"
+        "action": "prime-video-import"
       },
       {
         "id": "youtube-history",
         "provider": "youtube",
-        "section": "viewing-history"
+        "section": "viewing-history",
+        "action": "youtube-import"
       },
       {
         "id": "crunchyroll-profile",

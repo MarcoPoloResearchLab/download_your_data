@@ -139,7 +139,11 @@ grep -F "/=\${DOWNLOAD_YOUR_DATA_LOCAL_APP_UPSTREAM-}" \
     "DOWNLOAD_YOUR_DATA_LOCAL_TAUTH_ROOT=${tauth_root}" \
     "DOWNLOAD_YOUR_DATA_TAUTH_SESSION_COOKIE_NAME=${session_cookie}" \
     "DOWNLOAD_YOUR_DATA_TAUTH_REFRESH_COOKIE_NAME=${refresh_cookie}" \
-    "DOWNLOAD_YOUR_DATA_GOOGLE_CLIENT_ID=\$(touch ${environment_execution_sentinel}).apps.googleusercontent.com"
+    "DOWNLOAD_YOUR_DATA_GOOGLE_CLIENT_ID=\$(touch ${environment_execution_sentinel}).apps.googleusercontent.com" \
+    "DOWNLOAD_YOUR_DATA_LLM_PROXY_URL=https://schema-advisor.example.invalid" \
+    "DOWNLOAD_YOUR_DATA_LLM_PROXY_TENANT_KEY=synthetic-local-advisor-key" \
+    "DOWNLOAD_YOUR_DATA_LLM_PROXY_JEV_MODEL=jev-local-test" \
+    "DOWNLOAD_YOUR_DATA_LLM_PROXY_REQUEST_TIMEOUT_SECONDS=3"
 } >"${local_environment}"
 
 server_wrapper_pid=""

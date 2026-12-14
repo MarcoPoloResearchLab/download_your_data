@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/privatepath"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/media"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/tmdb"
@@ -112,37 +113,49 @@ func Open(root privatepath.Root) (*Store, error) {
 	if err = syscall.Flock(int(lease.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return nil, newError("conflict", 0, errors.Join(err, lease.Close()))
 	}
-	store := &Store{root: root, file: stateFile, lease: lease, state: libraryState{Contract: storeContract}}
+	store := &Store{root: root, file: stateFile, lease: lease}
 	if err = stateFile.Prepare(); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
-	handle, err := os.Open(stateFile.Path())
+	store.state, err = readState(stateFile)
 	if err != nil {
 		return nil, errors.Join(err, store.Close())
+	}
+	return store, nil
+}
+
+func readState(file privatepath.File) (libraryState, error) {
+	state := libraryState{Contract: storeContract}
+	handle, err := os.Open(file.Path())
+	if errors.Is(err, os.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return libraryState{}, fmt.Errorf("open Prime state: %w", err)
 	}
 	encoded, readErr := io.ReadAll(io.LimitReader(handle, maxStateBytes+1))
 	err = errors.Join(readErr, handle.Close())
 	if err != nil {
-		return nil, errors.Join(err, store.Close())
+		return libraryState{}, fmt.Errorf("read Prime state: %w", err)
 	}
 	if int64(len(encoded)) > maxStateBytes {
-		return nil, errors.Join(newError("invalid_persistence", 0, nil), store.Close())
+		return libraryState{}, newError("invalid_persistence", 0, nil)
 	}
 	if len(encoded) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
 		decoder.DisallowUnknownFields()
-		if err = decoder.Decode(&store.state); err != nil {
-			return nil, errors.Join(newError("invalid_persistence", 0, err), store.Close())
+		if err = decoder.Decode(&state); err != nil {
+			return libraryState{}, newError("invalid_persistence", 0, err)
 		}
 		var extra any
 		if err = decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-			return nil, errors.Join(newError("invalid_persistence", 0, err), store.Close())
+			return libraryState{}, newError("invalid_persistence", 0, err)
 		}
-		if err = validateState(store.state); err != nil {
-			return nil, errors.Join(err, store.Close())
+		if err = validateState(state); err != nil {
+			return libraryState{}, err
 		}
 	}
-	return store, nil
+	return state, nil
 }
 
 // Close releases the transaction lease.
@@ -210,7 +223,7 @@ func (store *Store) Upload(ctx context.Context, id string, encoded []byte) (Gene
 	for _, candidate := range []*storedGeneration{store.state.Active, store.state.Pending} {
 		if candidate != nil && candidate.Generation.ID == id && candidate.Generation.AnalysisLevel == "local" && (candidate.Generation.State == AwaitingConfirmation || candidate.Generation.State == Ready) {
 			digest := sha256.Sum256(encoded)
-			if candidate.Generation.Preview.SourceHash == hex.EncodeToString(digest[:]) {
+			if candidate.Generation.Preview.SourceHash == hex.EncodeToString(digest[:]) && candidate.Generation.Preview.MappingHash == "" {
 				return cloneGeneration(candidate.Generation), nil
 			}
 			return Generation{}, newError("conflict", 0, nil)
@@ -225,19 +238,49 @@ func (store *Store) Upload(ctx context.Context, id string, encoded []byte) (Gene
 	transition(&pending.Generation, Validating)
 	bundle, err := ParseArchive(ctx, encoded)
 	if err != nil {
+		var review *columnmapping.Required
+		if errors.As(err, &review) {
+			return Generation{}, err
+		}
 		transition(&pending.Generation, Failed)
 		pending.Generation.Failure = errorCode(err)
 		pending.Records = []media.Activity{}
 		return Generation{}, errors.Join(err, store.save(next))
 	}
+	return store.publishPreview(ctx, next, bundle)
+}
+
+// UploadMappedArchive records a fully validated archive under its reviewed interpretation.
+func (store *Store) UploadMappedArchive(ctx context.Context, id string, bundle Bundle) (Generation, error) {
+	if err := ctx.Err(); err != nil {
+		return Generation{}, newError("canceled", 0, err)
+	}
+	if !columnmapping.ValidDigest(bundle.preview.MappingHash) || !columnmapping.ValidDigest(bundle.preview.SourceHash) {
+		return Generation{}, newError("invalid_mapping", 0, nil)
+	}
+	pending, err := store.pending(id, Receiving)
+	if err != nil {
+		return Generation{}, err
+	}
+	next := store.state
+	next.Pending = pending
+	transition(&pending.Generation, Validating)
+	return store.publishPreview(ctx, next, bundle)
+}
+
+func (store *Store) publishPreview(ctx context.Context, next libraryState, bundle Bundle) (Generation, error) {
+	if err := ctx.Err(); err != nil {
+		return Generation{}, newError("canceled", 0, err)
+	}
+	pending := next.Pending
 	preview := bundle.Preview()
 	pending.Generation.Preview = &preview
 	pending.Records = make([]media.Activity, 0, len(bundle.records))
 	for _, record := range bundle.records {
-		pending.Records = append(pending.Records, record.WithSource(id, "").Snapshot())
+		pending.Records = append(pending.Records, record.WithSource(pending.Generation.ID, "").Snapshot())
 	}
 	transition(&pending.Generation, AwaitingConfirmation)
-	if err = store.save(next); err != nil {
+	if err := store.save(next); err != nil {
 		return Generation{}, err
 	}
 	return cloneGeneration(pending.Generation), nil
@@ -323,7 +366,9 @@ func (store *Store) Select(ctx context.Context, id string, selection Selection) 
 		records = append(records, record.Snapshot())
 	}
 	next := store.state
-	if next.Active != nil && next.Active.Generation.Preview.SourceHash == pending.Generation.Preview.SourceHash && slices.Equal(next.Active.Generation.Datasets, selection.datasets) && next.Active.Generation.ProfileLabel == selection.label {
+	if next.Active != nil && next.Active.Generation.Preview.SourceHash == pending.Generation.Preview.SourceHash &&
+		next.Active.Generation.Preview.MappingHash == pending.Generation.Preview.MappingHash &&
+		slices.Equal(next.Active.Generation.Datasets, selection.datasets) && next.Active.Generation.ProfileLabel == selection.label {
 		next.Pending = nil
 		if err = store.save(next); err != nil {
 			return Generation{}, err
@@ -378,7 +423,27 @@ func (store *Store) Records(ctx context.Context) ([]media.Record, error) {
 
 // Generation returns a current active or pending generation by opaque ID.
 func (store *Store) Generation(id string) (Generation, error) {
-	for _, candidate := range []*storedGeneration{store.state.Active, store.state.Pending} {
+	return store.state.generation(id)
+}
+
+// ReadGeneration returns a generation from the last atomically published state.
+func ReadGeneration(ctx context.Context, root privatepath.Root, id string) (Generation, error) {
+	if err := ctx.Err(); err != nil {
+		return Generation{}, newError("canceled", 0, err)
+	}
+	file, err := root.File(statePath)
+	if err != nil {
+		return Generation{}, fmt.Errorf("resolve Prime state: %w", err)
+	}
+	state, err := readState(file)
+	if err != nil {
+		return Generation{}, err
+	}
+	return state.generation(id)
+}
+
+func (state libraryState) generation(id string) (Generation, error) {
+	for _, candidate := range []*storedGeneration{state.Active, state.Pending} {
 		if candidate != nil && candidate.Generation.ID == id {
 			return cloneGeneration(candidate.Generation), nil
 		}
@@ -465,6 +530,9 @@ func validateState(state libraryState) error {
 			return newError("invalid_persistence", 0, nil)
 		}
 		if generation.State == AwaitingConfirmation && generation.Preview == nil {
+			return newError("invalid_persistence", 0, nil)
+		}
+		if generation.Preview != nil && generation.Preview.MappingHash != "" && !columnmapping.ValidDigest(generation.Preview.MappingHash) {
 			return newError("invalid_persistence", 0, nil)
 		}
 		for _, value := range stored.Records {

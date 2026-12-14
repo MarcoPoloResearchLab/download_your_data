@@ -134,13 +134,13 @@ Release, publication, deployment, and live TMDB acceptance remain pending for th
 ## Non-Mutating Verification
 
 Use a clean application checkout on its synchronized remote default branch.
-Install `mprlab-gateway` on `PATH`, or set `MPRLAB_GATEWAY_EXECUTABLE` to the installed executable.
+Install `fwd` on `PATH`, or set `FWD_EXECUTABLE` to the installed executable.
 Run these installed Gateway commands:
 
 ```bash
-"${MPRLAB_GATEWAY_EXECUTABLE:-mprlab-gateway}" app-plan-release --app-root /absolute/path/to/download_your_data
-"${MPRLAB_GATEWAY_EXECUTABLE:-mprlab-gateway}" app-plan-publish --app-root /absolute/path/to/download_your_data
-"${MPRLAB_GATEWAY_EXECUTABLE:-mprlab-gateway}" app-plan-deploy --app-root /absolute/path/to/download_your_data
+"${FWD_EXECUTABLE:-fwd}" app-plan-release --app-root /absolute/path/to/download_your_data
+"${FWD_EXECUTABLE:-fwd}" app-plan-publish --app-root /absolute/path/to/download_your_data
+"${FWD_EXECUTABLE:-fwd}" app-plan-deploy --app-root /absolute/path/to/download_your_data
 ```
 
 The deploy plan reads the private input and real operator inventory.

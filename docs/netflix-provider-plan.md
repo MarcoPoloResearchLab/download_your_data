@@ -34,7 +34,11 @@ The first Netflix provider accepts the per-profile viewing-activity CSV obtained
 
 The full-account personal-information request at `https://www.netflix.com/account/getmyinfo` is a separate export contract and is not accepted by this first importer. The UI must name the supported input precisely instead of implying that every file in the full Netflix account archive is supported.
 
-The importer validates file content rather than depending on a filename. The current accepted schema is one unambiguous `Title` column and one unambiguous `Date` column with every row validated before activation. A changed Netflix export shape must be deliberately adopted as a new current contract; it must not be guessed through aliases or best-effort column selection.
+The importer identifies one `Date` column and at least one of `Title` and `BaseTitle` by name. Column order, letter case, surrounding header whitespace, and additional metadata columns can vary. `Base Title` and `Base_Title` identify the same field as `BaseTitle`. Each recognized field accepts at most one column.
+
+An unfamiliar header opens column review. Select the date actually watched, the full viewed title, and an optional base series or movie title. The importer accepts viewing dates in `M/D/YY` or `YYYY-MM-DD` format. Column review profiles up to 64 headers and 128 data rows. Only column names and aggregate counts reach Jev when the user requests a suggestion. The user can edit or enter every selection and must confirm before import. The complete file is then validated against the selected columns and the staged header digest.
+
+The importer preserves a nonempty `Title`, including episode detail, and uses the supplied `BaseTitle` on a row with an empty or absent `Title`. When the row contains an empty `Title` and the `BaseTitle` marker `Unknown`, the importer counts that row as excluded. The generation reports this count through import and enrichment. An absent count represents zero exclusions. The report and CSV export contain the retained rows, and the shared report preserves their original CSV record numbers. The importer validates widths, field sizes, and viewing dates and requires at least one retained activity.
 
 ## Canonical Product Decisions
 
@@ -110,7 +114,7 @@ This implementation supplies no automatic migration.
 
 One uncompressed CSV is limited to 64 MiB, 250,000 activity rows, 100,000 unique title identities, 8 KiB titles, 16 KiB fields, and 512 MiB of generation working data. The provider permits one building generation, retains at most 256 lifecycle events per generation and 256 generation entries, and returns at most 200 records per page. Dates must resolve between Netflix's 1997 launch year and the server's current UTC date. These are product constants exposed by the provider capability payload, not user settings.
 
-Creation persists `receiving`; a complete staged upload advances through `validating` and `importing`; activation persists `ready` only after record, date, title-identity, count, analytics, and artifact-hash checks agree. A failed or canceled build never changes the active pointer and loses all staged payload. An orderly shutdown may retain only the complete source needed to resume a nonterminal checkpoint, while the operating-system lease remains held until its upload and worker have stopped.
+Creation persists `receiving`. A complete staged upload advances through `validating` and `importing`. An unfamiliar header moves the generation to `awaiting_mapping`, where it retains the staged CSV and profile across restart. Confirmation returns the generation to `validating`. Activation persists `ready` only after record, date, title-identity, count, analytics, and artifact-hash checks agree. A failed or canceled build preserves the active generation and removes its staged payload. An orderly shutdown retains the source needed to resume a nonterminal checkpoint and holds the provider lease until uploads and workers have stopped.
 
 ## Source Capability Disposition
 
@@ -146,6 +150,7 @@ The generation lifecycle is closed:
 
 ```text
 local generation: receiving -> validating -> importing -> ready
+unfamiliar header: validating -> awaiting_mapping -> validating
 ready local source -> new TMDB generation: enriching ----> ready
 any nonterminal generation -----------------------------> failed
 ```
@@ -168,14 +173,14 @@ Canonical HTTP surface:
 
 All routes are protected by the shared TAuth session and resolve state beneath the authenticated user's provider root. Mutations also use the exact production Origin, credentialed CORS, CSRF, lease, data-root, and owner-only permission contracts. API payloads use opaque identifiers; filenames and raw titles never appear in route segments or logs.
 
+The [shared field mapping API](streaming-history-contract.md#field-mapping) exposes Netflix's `viewing_activity` dataset. Map the viewing date and at least one title field. Each selection uses a distinct source column.
+
 ## User Experience
 
-F024 defines the current browser workflow.
-Both Netflix and Amazon analysis actions open `#app/viewing-history`.
+F024 defines the shared viewing history dashboard at `#app/viewing-history`.
 The shared authentication lifecycle controls access before private requests start.
 
-Use one file picker for Netflix CSV files and Prime Video ZIP archives.
-Start import and title analysis after file selection.
+Each provider import page places its upload button before **View dashboard** and includes the provider's download instructions. File selection starts import. Netflix opens a column review when the header needs a mapping. A successful import can start title analysis automatically.
 Show actual progress, errors, cancellation, and retry without title-service setup controls.
 Keep source records and the active report available during analysis.
 

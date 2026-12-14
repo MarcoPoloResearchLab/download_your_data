@@ -494,6 +494,7 @@ func writeRecordsAtomic(
 		payload := persistedRecord{
 			Contract:             recordsContract,
 			Index:                int64(recordIndex + 1),
+			SourceRow:            activity.SourceRow(),
 			RawTitle:             activity.RawTitle(),
 			RawDate:              activity.RawDate(),
 			DateISO:              activity.Date().ISO(),
@@ -735,22 +736,48 @@ func readActivityPage(
 			errors.New("record page boundary is invalid"),
 		)
 	}
+	activities := make([]Activity, 0, limit+1)
+	err := visitPersistedActivities(ctx, root, generationID, afterIndex, func(index int64, record netflix.ActivityRecord) (bool, error) {
+		dateISO := record.Activity().Date().ISO()
+		if filter.StartDate != "" && (dateISO < filter.StartDate || dateISO > filter.EndDate) {
+			return true, nil
+		}
+		if filter.MatchStatus != "" {
+			match, hasMatch := record.Match()
+			if !hasMatch || match.Status() != filter.MatchStatus {
+				return true, nil
+			}
+		}
+		activities = append(activities, activitySnapshot(index, record))
+		return len(activities) <= limit, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	nextAfter := int64(0)
+	if len(activities) > limit {
+		activities = activities[:limit]
+		nextAfter = activities[len(activities)-1].Index
+	}
+	return activities, nextAfter, nil
+}
+
+func visitPersistedActivities(ctx context.Context, root privatepath.Root, generationID string, afterIndex int64, visit func(int64, netflix.ActivityRecord) (bool, error)) error {
 	files, filesError := resolveGenerationFiles(root, generationID)
 	if filesError != nil {
-		return nil, 0, filesError
+		return filesError
 	}
 	fileHandle, openError := openValidatedPrivateFile(files.records)
 	if openError != nil {
-		return nil, 0, openError
+		return openError
 	}
 	defer fileHandle.Close()
 	scanner := bufio.NewScanner(fileHandle)
 	scanner.Buffer(make([]byte, 64*1024), maxRecordLineBytes)
-	activities := make([]Activity, 0, limit+1)
 	var scannedIndex int64
 	for scanner.Scan() {
 		if contextError := ctx.Err(); contextError != nil {
-			return nil, 0, newLibraryError(
+			return newLibraryError(
 				ErrorCanceled,
 				generationID,
 				0,
@@ -761,77 +788,55 @@ func readActivityPage(
 		if scannedIndex <= afterIndex {
 			continue
 		}
-		var payload persistedRecord
-		if decodeError := decodeStrictJSON(scanner.Bytes(), &payload); decodeError != nil {
-			return nil, 0, newLibraryError(
-				ErrorInvalidPersistence,
-				generationID,
-				0,
-				decodeError,
-			)
-		}
 		record, recordError := decodePersistedRecord(
 			scanner.Bytes(),
 			generationID,
 			scannedIndex,
 		)
 		if recordError != nil {
-			return nil, 0, recordError
+			return recordError
 		}
-		activity := record.Activity()
-		dateISO := activity.Date().ISO()
-		if filter.StartDate != "" &&
-			(dateISO < filter.StartDate || dateISO > filter.EndDate) {
-			continue
-		}
-		if filter.MatchStatus != "" {
-			match, hasMatch := record.Match()
-			if !hasMatch || match.Status() != filter.MatchStatus {
-				continue
-			}
-		}
-		identity := activity.TitleIdentity()
-		match, hasMatch := record.Match()
-		metadata, hasMetadata := record.Metadata()
-		var matchValue *Match
-		if hasMatch {
-			snapshot := matchSnapshot(match)
-			matchValue = &snapshot
-		}
-		var metadataValue *Metadata
-		if hasMetadata {
-			snapshot := metadataSnapshot(metadata)
-			metadataValue = &snapshot
-		}
-		activities = append(activities, Activity{
-			Index:                payload.Index,
-			RawTitle:             activity.RawTitle(),
-			RawDate:              activity.RawDate(),
-			DateISO:              activity.Date().ISO(),
-			DerivedTitle:         identity.SearchTitle(),
-			TitleIdentity:        identity.Key(),
-			TitleIdentityVersion: identity.Version(),
-			Match:                matchValue,
-			Metadata:             metadataValue,
-		})
-		if len(activities) == limit+1 {
-			break
+		keepReading, err := visit(scannedIndex, record)
+		if err != nil || !keepReading {
+			return err
 		}
 	}
 	if scanError := scanner.Err(); scanError != nil {
-		return nil, 0, newLibraryError(
+		return newLibraryError(
 			ErrorInvalidPersistence,
 			generationID,
 			0,
 			scanError,
 		)
 	}
-	nextAfter := int64(0)
-	if len(activities) > limit {
-		activities = activities[:limit]
-		nextAfter = activities[len(activities)-1].Index
+	return nil
+}
+
+func activitySnapshot(index int64, record netflix.ActivityRecord) Activity {
+	activity := record.Activity()
+	identity := activity.TitleIdentity()
+	snapshot := Activity{
+		Index:                index,
+		SourceRow:            activity.SourceRow(),
+		RawTitle:             activity.RawTitle(),
+		RawDate:              activity.RawDate(),
+		DateISO:              activity.Date().ISO(),
+		DerivedTitle:         identity.SearchTitle(),
+		TitleIdentity:        identity.Key(),
+		TitleIdentityVersion: identity.Version(),
 	}
-	return activities, nextAfter, nil
+	if match, ok := record.Match(); ok {
+		matchValue := matchSnapshot(match)
+		snapshot.Match = &matchValue
+	}
+	if metadata, ok := record.Metadata(); ok {
+		metadataValue := metadataSnapshot(metadata)
+		snapshot.Metadata = &metadataValue
+	}
+	if snapshot.SourceRow == 0 {
+		snapshot.SourceRow = int(index) + 1
+	}
+	return snapshot
 }
 
 func decodePersistedRecord(
@@ -848,7 +853,7 @@ func decodePersistedRecord(
 			decodeError,
 		)
 	}
-	activity, activityError := netflix.NewViewingActivity(payload.RawTitle, payload.RawDate)
+	activity, activityError := netflix.NewViewingActivityAtRow(payload.RawTitle, payload.RawDate, payload.SourceRow)
 	if activityError != nil {
 		return netflix.ActivityRecord{}, newLibraryError(
 			ErrorInvalidPersistence,
@@ -860,6 +865,7 @@ func decodePersistedRecord(
 	identity := activity.TitleIdentity()
 	if payload.Contract != recordsContract ||
 		payload.Index != expectedIndex ||
+		(payload.SourceRow != 0 && (int64(payload.SourceRow) <= expectedIndex || payload.SourceRow > product.MaxNetflixViewingRows+1)) ||
 		payload.DateISO != activity.Date().ISO() ||
 		payload.DerivedTitle != identity.SearchTitle() ||
 		payload.TitleIdentity != identity.Key() ||

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/authentication"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/privatepath"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/crunchyroll"
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/media"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/runtimeconfig"
 )
 
@@ -25,7 +27,7 @@ const (
 
 var crunchyrollRevisionPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func registerCrunchyrollRoutes(routes *http.ServeMux, config runtimeconfig.Config, logger *slog.Logger) {
+func registerCrunchyrollRoutes(routes *http.ServeMux, config runtimeconfig.Config, reviewService *importReviews, logger *slog.Logger) {
 	summaries := crunchyroll.NewSummaryReader()
 	withRoot := func(operation func(privatepath.Root, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(writer http.ResponseWriter, request *http.Request) {
@@ -66,17 +68,21 @@ func registerCrunchyrollRoutes(routes *http.ServeMux, config runtimeconfig.Confi
 		}
 		body := http.MaxBytesReader(writer, request.Body, crunchyroll.MaxUploadBytes)
 		defer body.Close()
-		archive, err := crunchyroll.Parse(request.Context(), body)
+		encoded, err := io.ReadAll(body)
 		if err != nil {
 			writeCrunchyrollError(writer, logger, err)
 			return
 		}
-		snapshot, err := crunchyroll.Replace(request.Context(), root, expected, archive)
+		change, review, err := stageOrApplySnapshot(request.Context(), root, media.Crunchyroll, expected, encoded)
 		if err != nil {
-			writeCrunchyrollError(writer, logger, err)
+			writeImportReviewError(writer, logger, media.Crunchyroll, err)
 			return
 		}
-		writeCrunchyrollSnapshot(writer, logger, snapshot)
+		if review != nil {
+			writeJSON(writer, logger, http.StatusAccepted, importReviewResponse{Review: review})
+			return
+		}
+		writeImportSnapshot(writer, logger, change.result, change.snapshot)
 	}))
 	routes.HandleFunc("DELETE "+crunchyrollProviderPath, withRoot(func(root privatepath.Root, writer http.ResponseWriter, request *http.Request) {
 		expected, ok := readCrunchyrollPrecondition(writer, request)
@@ -94,8 +100,12 @@ func registerCrunchyrollRoutes(routes *http.ServeMux, config runtimeconfig.Confi
 			writeRequestError(writer, http.StatusUnprocessableEntity, "invalid_deletion_confirmation")
 			return
 		}
-		if err := crunchyroll.Delete(request.Context(), root, expected); err != nil {
-			writeCrunchyrollError(writer, logger, err)
+		user, err := authentication.UserFromRequest(request)
+		if err == nil {
+			err = reviewService.deleteSnapshot(request.Context(), user, root, media.Crunchyroll, expected)
+		}
+		if err != nil {
+			writeImportReviewError(writer, logger, media.Crunchyroll, err)
 			return
 		}
 		writeNoContent(writer)
@@ -122,7 +132,11 @@ func readCrunchyrollPrecondition(writer http.ResponseWriter, request *http.Reque
 }
 
 func writeCrunchyrollSnapshot(writer http.ResponseWriter, logger *slog.Logger, snapshot crunchyroll.Snapshot) {
-	writer.Header().Set(etagHeader, strconv.Quote(snapshot.Revision))
+	writeImportSnapshot(writer, logger, snapshot.Revision, snapshot)
+}
+
+func writeImportSnapshot(writer http.ResponseWriter, logger *slog.Logger, revision string, snapshot any) {
+	writer.Header().Set(etagHeader, strconv.Quote(revision))
 	writer.Header().Set("Access-Control-Expose-Headers", etagHeader)
 	writeJSON(writer, logger, http.StatusOK, snapshot)
 }

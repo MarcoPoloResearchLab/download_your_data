@@ -108,8 +108,9 @@ func TestCrunchyrollHTTPImportReportAndCSV(testContext *testing.T) {
 		testContext.Fatal("calendar dates, repeat rows, and episode identity were not preserved")
 	}
 	var filtered media.Report
-	decodeResponse(testContext, getResponse(testContext, historyURL+filter+"&media_type=series&title_id="+report.Titles[0].ID), &filtered)
-	if len(filtered.Records) != 2 || report.Titles[0].Title != "Synthetic Series" {
+	series := report.Titles[2]
+	decodeResponse(testContext, getResponse(testContext, historyURL+filter+"&media_type=series&title_id="+series.ID), &filtered)
+	if len(filtered.Records) != 2 || series.Title != "Synthetic Series" || series.LatestDate != "2026-05-11" {
 		testContext.Fatal("Crunchyroll series grouping or title filtering failed")
 	}
 

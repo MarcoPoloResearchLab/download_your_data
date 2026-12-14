@@ -11,11 +11,13 @@ import (
 
 	"github.com/MarcoPoloResearchLab/download_your_data/frontend"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/authentication"
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/columnmapping"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/inference"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/product"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/enrichment"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/providers/netflix/tmdb"
 	"github.com/MarcoPoloResearchLab/download_your_data/internal/runtimeconfig"
+	"github.com/MarcoPoloResearchLab/download_your_data/internal/schemaadvisor"
 	"github.com/tyemirov/tauth/pkg/sessionvalidator"
 )
 
@@ -89,6 +91,7 @@ type applicationHandler struct {
 	handler           http.Handler
 	workspaceRegistry *netflixWorkspaceRegistry
 	primeOperations   *primeOperations
+	importReviews     *importReviews
 }
 
 // Handler is the complete application HTTP boundary and owns any resources
@@ -116,6 +119,9 @@ func (handler *applicationHandler) ServeHTTP(
 func (handler *applicationHandler) Close() error {
 	if handler == nil || handler.workspaceRegistry == nil {
 		return nil
+	}
+	if handler.importReviews != nil {
+		handler.importReviews.close()
 	}
 	if handler.primeOperations != nil {
 		handler.primeOperations.close()
@@ -163,6 +169,14 @@ func newApplicationHandlerWithNetflixMetadata(
 	if config.CSRFToken() == "" || config.DataRoot().Path() == "" {
 		return nil, errors.New("create application handler: runtime configuration is not initialized")
 	}
+	var mappingAdvisor columnmapping.Advisor
+	if proxyConfig, enabled := config.LLMProxy(); enabled {
+		advisor, err := schemaadvisor.New(proxyConfig)
+		if err != nil {
+			return nil, err
+		}
+		mappingAdvisor = advisor
+	}
 	sessionValidator, validatorError := sessionvalidator.New(
 		config.Authentication().SessionValidatorConfig(),
 	)
@@ -205,12 +219,15 @@ func newApplicationHandlerWithNetflixMetadata(
 
 	requestCoordinator := &userRequestCoordinator{}
 	primeOperations := newPrimeOperations(config, metadataClient, requestCoordinator, logger)
+	importReviewService := &importReviews{config: config, netflix: workspaceRegistry, prime: primeOperations, advisor: mappingAdvisor, suggestions: make(map[reviewRequest]*mappingRequest)}
 	protectedRoutes := http.NewServeMux()
 	protectedRoutes.HandleFunc("GET "+capabilitiesPath, writeCapabilities(config, logger))
 	registerOpenAIRoutes(protectedRoutes, config, logger)
 	registerNetflixRoutes(protectedRoutes, workspaceRegistry, logger)
-	registerCrunchyrollRoutes(protectedRoutes, config, logger)
-	registerMediaRoutes(protectedRoutes, primeOperations, workspaceRegistry, logger)
+	registerCrunchyrollRoutes(protectedRoutes, config, importReviewService, logger)
+	registerYouTubeRoutes(protectedRoutes, config, importReviewService, logger)
+	registerMediaRoutes(protectedRoutes, primeOperations, workspaceRegistry, importReviewService, logger)
+	importReviewService.register(protectedRoutes, logger)
 	protectedRoutes.HandleFunc(
 		"DELETE "+userWorkspacePath,
 		deleteAuthenticatedWorkspace(workspaceRegistry, primeOperations, logger),
@@ -255,6 +272,7 @@ func newApplicationHandlerWithNetflixMetadata(
 		),
 		workspaceRegistry: workspaceRegistry,
 		primeOperations:   primeOperations,
+		importReviews:     importReviewService,
 	}, nil
 }
 
