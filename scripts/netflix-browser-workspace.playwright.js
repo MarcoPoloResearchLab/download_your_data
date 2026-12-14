@@ -34,6 +34,24 @@ async page => {
       throw new Error(`${failure.message}; alert shown: ${await alert.allTextContents()}`);
     });
   const unfamiliarCSV='Program,ReleaseDate,Watched on,Series\nSynthetic Film,1/1/24,1/1/26,Synthetic Film\n,1/1/24,1/2/26,Unknown\nSynthetic Series: Season 1: First,1/1/24,1/2/26,Synthetic Series\nSynthetic Series: Season 1: Second,1/1/24,2/2/26,Synthetic Series\n,1/1/24,2/3/26,Another Film\n';
+  phase='mapping review arrives after provider status';
+  const reviewsURL=`${baseURL}/api/import-reviews?provider=netflix`;
+  const providerURL=`${baseURL}/api/providers/netflix`;
+  const priorReviews=await (await page.request.get(reviewsURL)).json();
+  assert(priorReviews.reviews.length===0,'unexpected review before upload');
+  await page.route(reviewsURL, route=>route.fulfill({json:priorReviews}), {times:1});
+  await page.route(providerURL, async route=>{
+    for(let attempt=0;attempt<100;attempt++){
+      const response=await route.fetch();
+      if((await response.json()).building_generation?.state==='awaiting_mapping'){
+        await route.fulfill({response});
+        return;
+      }
+      await response.dispose();
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    throw new Error('expected Netflix to pause for mapping');
+  }, {times:1});
   await selectCSV(unfamiliarCSV);
   const mappingPanel=page.locator('.media-column-mapping');
   await mappingPanel.waitFor({timeout:5000}).catch(async failure=>{
@@ -57,6 +75,9 @@ async page => {
   const suggest=page.locator('[data-media-mapping-action="suggest"]');
   if(await suggest.count()){
     assert(await mappingPanel.innerText().then(text=>text.includes('column names and aggregate counts')&&text.includes('LLM Proxy')),'Jev suggestion lacks the data disclosure');
+    assert(!await suggest.isEnabled(),'field names could be sent before confirmation');
+    await mappingPanel.locator('[data-media-mapping-consent]').click();
+    assert(await suggest.isEnabled(),'confirming field names did not enable suggestions');
     await suggest.click();
     await mappingPanel.getByRole('alert').waitFor({timeout:5000});
     assert(await suggest.evaluate(button=>document.activeElement===button),'suggestion failure lost keyboard focus');

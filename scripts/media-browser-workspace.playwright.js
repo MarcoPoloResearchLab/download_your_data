@@ -314,6 +314,12 @@ async page => {
   assert(!await series.getByRole('cell',{name:'First Episode',exact:true}).isVisible(),'obsolete episode request changed the filtered history');
   await page.locator('[data-media-action="clear-filters"]').click();
   await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length>1);
+  await page.locator('[data-media-provider="all"][aria-pressed="true"]').waitFor();
+  const crunchyTitle=historyTitles.filter({has:page.locator('summary[id^="media-history-crunchyroll:"]', {hasText:'Series'})}).first();
+  const scopedChild=page.waitForRequest(request=>request.url().includes('/api/viewing-history?')&&request.url().includes('title_id='));
+  await crunchyTitle.locator(':scope > summary').click();
+  assert(/[?&]provider=crunchyroll(?:&|$)/.test((await scopedChild).url()),'provider-specific disclosure requested all source histories');
+  await crunchyTitle.locator('.media-records').waitFor();
   await page.locator('[data-media-provider="crunchyroll"]').click();
   await page.waitForFunction(()=>document.querySelectorAll('[data-media-history-title]').length===2);
   const crunchyDownloadPromise=page.waitForEvent('download');
