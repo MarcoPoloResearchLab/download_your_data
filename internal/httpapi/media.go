@@ -183,6 +183,67 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 		}
 		writer.WriteHeader(http.StatusNoContent)
 	}))
+	readRecords := func(writer http.ResponseWriter, request *http.Request, include func(media.Provider) bool) ([]media.Record, bool) {
+		user, err := authentication.UserFromRequest(request)
+		if err != nil {
+			writeRequestError(writer, http.StatusInternalServerError, "internal_error")
+			return nil, false
+		}
+		var records []media.Record
+		if include(media.PrimeVideo) {
+			err = operations.transaction(request.Context(), user, func(store *primevideo.Store) error {
+				primeRecords, readError := store.Records(request.Context())
+				records = primeRecords
+				return readError
+			})
+			if err != nil {
+				writeMediaError(writer, logger, err)
+				return nil, false
+			}
+		}
+		if include(media.Netflix) {
+			workspace, release, acquireError := registry.acquire(user)
+			if acquireError != nil {
+				writeMediaError(writer, logger, acquireError)
+				return nil, false
+			}
+			netflixRecords, readError := netflixMediaRecords(request, workspace)
+			release()
+			if readError != nil {
+				writeMediaError(writer, logger, readError)
+				return nil, false
+			}
+			records = append(records, netflixRecords...)
+		}
+		if include(media.Crunchyroll) {
+			paths, workspaceError := operations.config.UserWorkspace(user)
+			if workspaceError != nil {
+				writeCrunchyrollError(writer, logger, workspaceError)
+				return nil, false
+			}
+			archive, readError := crunchyroll.Read(request.Context(), paths.Root())
+			if readError != nil {
+				writeCrunchyrollError(writer, logger, readError)
+				return nil, false
+			}
+			records = append(records, archive.Records()...)
+		}
+		if include(media.YouTube) {
+			paths, workspaceError := operations.config.UserWorkspace(user)
+			if workspaceError != nil {
+				writeYouTubeError(writer, logger, workspaceError)
+				return nil, false
+			}
+			archive, readError := youtube.Read(request.Context(), paths.Root())
+			if readError != nil {
+				writeYouTubeError(writer, logger, readError)
+				return nil, false
+			}
+			records = append(records, archive.Records()...)
+		}
+		return records, true
+	}
+	registerRecommendationRoutes(routes, operations, logger, readRecords)
 	reportHandler := func(export bool) http.HandlerFunc {
 		return func(writer http.ResponseWriter, request *http.Request) {
 			filter, err := mediaFilter(request)
@@ -190,62 +251,9 @@ func registerMediaRoutes(routes *http.ServeMux, operations *primeOperations, reg
 				writeRequestError(writer, http.StatusBadRequest, "invalid_query")
 				return
 			}
-			user, err := authentication.UserFromRequest(request)
-			if err != nil {
-				writeRequestError(writer, http.StatusInternalServerError, "internal_error")
+			records, ok := readRecords(writer, request, filter.IncludesProvider)
+			if !ok {
 				return
-			}
-			var records []media.Record
-			if filter.IncludesProvider(media.PrimeVideo) {
-				err = operations.transaction(request.Context(), user, func(store *primevideo.Store) error {
-					primeRecords, readError := store.Records(request.Context())
-					records = primeRecords
-					return readError
-				})
-				if err != nil {
-					writeMediaError(writer, logger, err)
-					return
-				}
-			}
-			if filter.IncludesProvider(media.Netflix) {
-				workspace, release, acquireError := registry.acquire(user)
-				if acquireError != nil {
-					writeMediaError(writer, logger, acquireError)
-					return
-				}
-				netflixRecords, readError := netflixMediaRecords(request, workspace)
-				release()
-				if readError != nil {
-					writeMediaError(writer, logger, readError)
-					return
-				}
-				records = append(records, netflixRecords...)
-			}
-			if filter.IncludesProvider(media.Crunchyroll) {
-				paths, workspaceError := operations.config.UserWorkspace(user)
-				if workspaceError != nil {
-					writeCrunchyrollError(writer, logger, workspaceError)
-					return
-				}
-				archive, readError := crunchyroll.Read(request.Context(), paths.Root())
-				if readError != nil {
-					writeCrunchyrollError(writer, logger, readError)
-					return
-				}
-				records = append(records, archive.Records()...)
-			}
-			if filter.IncludesProvider(media.YouTube) {
-				paths, workspaceError := operations.config.UserWorkspace(user)
-				if workspaceError != nil {
-					writeYouTubeError(writer, logger, workspaceError)
-					return
-				}
-				archive, readError := youtube.Read(request.Context(), paths.Root())
-				if readError != nil {
-					writeYouTubeError(writer, logger, readError)
-					return
-				}
-				records = append(records, archive.Records()...)
 			}
 			if export {
 				writer.Header().Set("Cache-Control", "no-store")
