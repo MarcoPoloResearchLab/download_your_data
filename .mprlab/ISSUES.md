@@ -1184,3 +1184,22 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - The Governor check reports managed-content differences in nine unchanged files.
   - These existing differences remain outside F024.
   - Implementation acceptance is local.
+
+- [ ] [F025] (P1) Add title recommendations to the viewing history
+  Goal:
+  Each recommendation shows the related ratings and credits.
+
+  Requirements:
+  - Keep the ratings in the user workspace.
+  - Use only the ratings from the user.
+  - Do not show a recommendation for a title in the viewing history.
+  - Show the person, production role, and title for each credit.
+
+  Deliverables:
+  - Show the recommendations in the viewing history.
+  - Show the credits for each recommendation.
+
+  Validation:
+  - Do a test of the recommendations with synthetic data.
+  - Do a test of the user workspace after deletion.
+  - Complete `make ci` before closure.
