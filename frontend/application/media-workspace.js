@@ -24,6 +24,7 @@ import {
   setImportColumnMapping
 } from './api.js';
 import {element} from './dom.js';
+import {RecommendationView} from './recommendations.js';
 import {MEDIA_COPY} from './media-copy.js';
 import {dashboardCharts, observeDashboardCharts} from './media-charts.js';
 import {catalogHash, mediaImportHash, VIEWING_HISTORY_ROUTE} from './routing.js';
@@ -83,7 +84,8 @@ const LOCALE_TO_TITLE_LANGUAGE = {
   fr: 'fr-FR',
   ru: 'ru-RU'
 };
-const VIEWS = ['overview', 'history'];
+const VIEWS = ['overview', 'history', 'recommendations'];
+let discovery = new RecommendationView();
 const MEDIA_FILE_INPUT = 'media-files';
 const PROVIDER_NAMES = Object.freeze({
   netflix: 'Netflix',
@@ -198,6 +200,8 @@ function revalidateVisibleWorkspace() {
   if (document.visibilityState === 'visible') void refresh().catch(showError);
 }
 export function clearMediaWorkspace() {
+  discovery.dispose();
+  discovery = new RecommendationView();
   enabled = false;
   document.removeEventListener('visibilitychange', revalidateVisibleWorkspace);
   window.removeEventListener('online', revalidateVisibleWorkspace);
@@ -370,6 +374,7 @@ async function refresh() {
   if (request.signal.aborted || !enabled) return;
   if (!importSource) await loadReport(request.signal);
   if (request.signal.aborted || !enabled) return;
+  if (view === 'recommendations') void discovery.refresh();
   redraw();
   schedulePoll();
 }
@@ -407,6 +412,7 @@ async function loadReport(signal) {
 function showError(failure) {
   if (!enabled || failure.name === 'AbortError') return;
   error = 'request_failed';
+  if (view === 'recommendations') void discovery.refresh();
   redraw();
   schedulePoll();
 }
@@ -636,19 +642,22 @@ export function renderMediaWorkspace(common, currentLocale, onRender, importProv
       )
     );
     if (manageOpen) root.append(renderManagement(copy, activeProviders));
-    root.append(renderFilters(copy));
+    if (view !== 'recommendations') root.append(renderFilters(copy));
   }
   if (!importProvider) for (const draft of mappingDrafts.values()) root.append(element(
     'p', {class: 'media-mapping-review'},
     element('a', {href: mediaImportHash(draft.review.provider), text: `${copy.mappingReview} · ${providerName(draft.review.provider)}`})
   ));
-  if (!importProvider && report && activeProviders.length) {
+  if (!importProvider && !activeProviders.length && view !== 'recommendations') {
+    root.append(element('button',{type:'button',class:'button','data-media-view':'recommendations',text:copy.discovery.recommendations}));
+  }
+  if (!importProvider && ((report && activeProviders.length) || view === 'recommendations')) {
     const tabs = element('nav', {
       class: 'workspace-tabs',
       role: 'tablist',
       'aria-label': copy.heading
     });
-    for (const name of VIEWS)
+    for (const name of (report && activeProviders.length ? VIEWS : [view]))
       tabs.append(
         element('button', {
           type: 'button',
@@ -659,7 +668,7 @@ export function renderMediaWorkspace(common, currentLocale, onRender, importProv
           'data-media-view': name,
           tabindex: name === view ? '0' : '-1',
           class: 'button',
-          text: name === 'overview' ? copy.overview : copy.history
+          text: name === 'recommendations' ? copy.discovery.recommendations : copy[name]
         })
       );
     root.append(tabs);
@@ -694,6 +703,8 @@ export function renderMediaWorkspace(common, currentLocale, onRender, importProv
           )
         );
       panel.append(metrics, dashboardCharts(overview, copy, locale));
+    } else if (view === 'recommendations') {
+      panel.append(discovery.render(copy.discovery, LOCALE_TO_TITLE_LANGUAGE[locale], redraw, providerName));
     } else renderHistory(panel, copy);
     root.append(panel, renderAbout(copy));
   }
@@ -703,6 +714,7 @@ export function renderMediaWorkspace(common, currentLocale, onRender, importProv
     if (tab) {
       view = tab.getAttribute('data-media-view');
       if (view !== 'history') clearExpandedTitles();
+      if (view !== 'recommendations') discovery.close();
       redraw();
       document.getElementById(`media-tab-${view}`)?.focus();
       return;
