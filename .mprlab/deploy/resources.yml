@@ -39,11 +39,7 @@ mprlab_resources:
             enabled: true
         defaults:
             timeouts:
-                completion: 30m
-                readiness: 2m
                 request: 30s
-                shutdown: 30s
-                startup: 2m
         observations:
             http:
                 - expected_status: 200
@@ -69,51 +65,42 @@ mprlab_resources:
                 maximum: 10s
                 multiplier: 2
             - name: app-publish
-              restart_delay: 5s
               polling:
                 attempt_limit: 120
                 increment: 1s
                 initial: 1s
                 maximum: 10s
                 multiplier: 2
+              restart_delay: 5s
             - name: app-release
-              restart_delay: 5s
               polling:
                 attempt_limit: 120
                 increment: 1s
                 initial: 1s
                 maximum: 10s
                 multiplier: 2
+              restart_delay: 5s
             - name: app_lifecycle.repository_read
-              restart_delay: 5s
               polling:
                 attempt_limit: 120
                 increment: 1s
                 initial: 1s
                 maximum: 10s
                 multiplier: 2
+              restart_delay: 5s
         private_inputs:
             operations:
                 - name: app-deploy
                   restart_delay: 5s
     owner: download-your-data
-    publications:
-        ghcr:
-            images:
-                - artifact: api-image
-                  id: api-image
-                  repository: ghcr.io/marcopoloresearchlab/download-your-data
-        github_pages:
-            sites:
-                - artifact: website
-                  branch: gh-pages
-                  domain: dyd.mprlab.com
-                  id: website
-                  marker:
-                    path: /.mprlab-release.json
-                  repository: marcopoloresearchlab/download_your_data
     release:
         scheme: semver
+    resources:
+        ghcr:
+            repositories:
+                - existing:
+                    repository: ghcr.io/marcopoloresearchlab/download-your-data
+                  id: api-image
     targets:
         access:
             hosts:
@@ -184,7 +171,9 @@ mprlab_resources:
                           name: DOWNLOAD_YOUR_DATA_TMDB_READ_TOKEN
                       id: download-your-data-api
                       image:
-                        publication: api-image
+                        artifact: api-image
+                        binding: api-image
+                        registry: api-image
                       mounts:
                         - read_only: false
                           target: /var/lib/download-your-data
@@ -206,7 +195,14 @@ mprlab_resources:
                   operations:
                     - name: app-deploy
                       restart_delay: 5s
-                  publication: website
+                  snapshot:
+                    artifact: website
+                    binding: website
+                    branch: gh-pages
+                    domain: dyd.mprlab.com
+                    marker:
+                        path: /.mprlab-release.json
+                    repository: marcopoloresearchlab/download_your_data
                   url: https://dyd.mprlab.com/
         ingress:
             caddy:
@@ -242,17 +238,14 @@ mprlab_resources:
                           upstream: tauth.http
                       hostname: dyd-api.mprlab.com
                       id: download-your-data-public-api
+                      listener: https
                       operations:
                         - name: app-deploy
-                          timeouts:
-                            startup: 1m
-                            readiness: 5m
                           polling:
+                            attempt_limit: 200
+                            increment: 1s
                             initial: 1s
                             maximum: 10s
-                            increment: 1s
                             multiplier: 2
-                            attempt_limit: 200
-                      listener: https
                       tls:
                         mode: automatic
