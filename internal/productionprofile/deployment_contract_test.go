@@ -25,7 +25,7 @@ func TestDeploymentManifestMatchesTheProductionProfile(testContext *testing.T) {
 	requireCurrentContractYAML(testContext, "owner", manifest["owner"], `download-your-data`)
 	requireCurrentContractYAML(testContext, "release", manifest["release"], `scheme: semver`)
 	lifecycle := currentContractMap(testContext, manifest["lifecycle"])
-	requireCurrentContractYAML(testContext, "lifecycle.defaults", lifecycle["defaults"], `timeouts: {completion: 30m, readiness: 2m, request: 30s, shutdown: 30s, startup: 2m}`)
+	requireCurrentContractYAML(testContext, "lifecycle.defaults", lifecycle["defaults"], `timeouts: {request: 30s}`)
 	operations := currentContractIndex(testContext, lifecycle["operations"], "name")
 	deploymentPlan := operations["app-plan-deploy"]
 	if deploymentPlan == nil {
@@ -46,15 +46,15 @@ func TestDeploymentManifestMatchesTheProductionProfile(testContext *testing.T) {
 	}
 	project := projects["runtime"]
 	artifacts := currentContractMap(testContext, manifest["artifacts"])
-	publications := currentContractMap(testContext, manifest["publications"])
+	resources := currentContractMap(testContext, manifest["resources"])
 	requireCurrentContractYAML(testContext, "artifacts.container_images", artifacts["container_images"], `[{id: api-image, build: {context: ., dockerfile: Dockerfile, target: api, platforms: [linux/amd64]}}]`)
-	requireCurrentContractYAML(testContext, "publications.ghcr", publications["ghcr"], `images: [{id: api-image, artifact: api-image, repository: ghcr.io/marcopoloresearchlab/download-your-data}]`)
+	requireCurrentContractYAML(testContext, "resources.ghcr", resources["ghcr"], `repositories: [{id: api-image, existing: {repository: ghcr.io/marcopoloresearchlab/download-your-data}}]`)
 	services := currentContractIndex(testContext, project["services"], "id")
 	if len(services) != 1 || services["download-your-data-api"] == nil {
 		testContext.Fatal("runtime service count or identity changed")
 	}
 	service := services["download-your-data-api"]
-	requireCurrentContractYAML(testContext, "service.image", service["image"], `publication: api-image`)
+	requireCurrentContractYAML(testContext, "service.image", service["image"], `{artifact: api-image, binding: api-image, registry: api-image}`)
 	requireCurrentContractYAML(testContext, "service.placement", service["placement"], `{group: gateway, cardinality: one}`)
 	env := currentContractIndex(testContext, service["environment"], "name")
 	literalBindings := map[string]string{"DOWNLOAD_YOUR_DATA_ADDRESS": "0.0.0.0:8787", "DOWNLOAD_YOUR_DATA_DATA_DIR": profile.Runtime.DataMount, "DOWNLOAD_YOUR_DATA_API_ORIGIN": profile.Browser.APIOrigin, "DOWNLOAD_YOUR_DATA_TAUTH_URL": profile.Browser.APIOrigin, "DOWNLOAD_YOUR_DATA_TAUTH_TENANT_ID": profile.Browser.TenantID, "DOWNLOAD_YOUR_DATA_TAUTH_SESSION_COOKIE_NAME": profile.Session.SessionCookieName, "DOWNLOAD_YOUR_DATA_TAUTH_REFRESH_COOKIE_NAME": profile.Session.RefreshCookieName}
@@ -91,7 +91,7 @@ func TestDeploymentManifestMatchesTheProductionProfile(testContext *testing.T) {
 	requireCurrentContractYAML(testContext, "route.hostname", route["hostname"], `dyd-api.mprlab.com`)
 	requireCurrentContractYAML(testContext, "route.listener", route["listener"], `https`)
 	requireCurrentContractYAML(testContext, "route.tls", route["tls"], `mode: automatic`)
-	requireCurrentContractYAML(testContext, "route.operations", route["operations"], `[{name: app-deploy, timeouts: {startup: 1m, readiness: 5m}, polling: {initial: 1s, maximum: 10s, increment: 1s, multiplier: 2, attempt_limit: 200}}]`)
+	requireCurrentContractYAML(testContext, "route.operations", route["operations"], `[{name: app-deploy, polling: {initial: 1s, maximum: 10s, increment: 1s, multiplier: 2, attempt_limit: 200}}]`)
 	requireCurrentContractYAML(testContext, "route.rate_limit", currentContractMap(testContext, route["access"])["rate_limit"], `{events: 300, window_seconds: 10}`)
 	handlers := currentContractIndex(testContext, route["handlers"], "id")
 	if len(handlers) != 3 {
@@ -106,9 +106,8 @@ func TestDeploymentManifestMatchesTheProductionProfile(testContext *testing.T) {
 	}
 	health := currentContractDeclaration(testContext, currentContractMap(testContext, currentContractMap(testContext, manifest["lifecycle"])["observations"])["http"], "public-health")
 	requireCurrentContractValue(testContext, "public health", health, map[string]any{"id": "public-health", "protocol": "http", "url": profile.Browser.APIOrigin + profile.Runtime.HealthPath, "expected_status": 200, "operations": runtimeOperations})
-	requireCurrentContractYAML(testContext, "website publication", publications["github_pages"], `sites: [{id: website, artifact: website, repository: marcopoloresearchlab/download_your_data, branch: gh-pages, domain: dyd.mprlab.com, marker: {path: /.mprlab-release.json}}]`)
 	requireCurrentContractYAML(testContext, "website source", artifacts["web_bundles"], `[{id: website, format: directory, source: {kind: container, context: ., dockerfile: Dockerfile, target: pages}}]`)
-	requireCurrentContractValue(testContext, "website target", targets["github_pages"], map[string]any{"sites": []any{map[string]any{"id": "website", "publication": "website", "url": profile.Browser.PublicOrigin + "/", "operations": runtimeOperations}}})
+	requireCurrentContractValue(testContext, "website target", targets["github_pages"], map[string]any{"sites": []any{map[string]any{"id": "website", "snapshot": map[string]any{"artifact": "website", "binding": "website", "repository": "marcopoloresearchlab/download_your_data", "branch": "gh-pages", "domain": "dyd.mprlab.com", "marker": map[string]any{"path": "/.mprlab-release.json"}}, "url": profile.Browser.PublicOrigin + "/", "operations": runtimeOperations}}})
 	if profile.Session.CookieDomain != ".mprlab.com" {
 		testContext.Fatal("production browser cookie domain changed")
 	}
@@ -138,7 +137,7 @@ func currentManifestContract(t *testing.T, content []byte) map[string]any {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
-	expected := []string{"artifacts", "environment", "lifecycle", "owner", "publications", "release", "targets"}
+	expected := []string{"artifacts", "environment", "lifecycle", "owner", "release", "resources", "targets"}
 	if !reflect.DeepEqual(keys, expected) {
 		t.Fatalf("selected manifest root keys=%v want=%v", keys, expected)
 	}
