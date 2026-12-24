@@ -1087,3 +1087,125 @@ function assertFiniteNumber(value, path) {
     throw new Error(`${path} must be a finite number`);
   }
 }
+
+const RECOMMENDATIONS_PATH = HISTORY_PATH + '/recommendations';
+export const RATING_VALUES = [
+  'loved',
+  'liked',
+  'mixed',
+  'disliked',
+  'watched',
+  'dismissed',
+  'skip'
+];
+/** @typedef {{id:string, title:string, season:number}} CatalogTitle */
+/** @typedef {CatalogTitle & {value:string}} Rating */
+/** @typedef {CatalogTitle & {provider:string,profile:string}} RatingSuggestion */
+/** @typedef {{revision:string, ratings:Rating[], configured:boolean, suggestions:RatingSuggestion[]}} RatingState */
+/** @typedef {{person:string, person_id:number, role:string, job:string, contribution:number, sources:(Rating & {job:string})[]}} CreditReason */
+/** @typedef {CatalogTitle & {score:number, date:string, reasons:CreditReason[]}} Pick */
+/** @typedef {{as_of:string, missing:CatalogTitle[], works:number, people:number, picks:Pick[]}} Recommendations */
+
+function checkCatalogTitle(title) {
+  assertObject(title, 'catalog title');
+  assertString(title.title, 'catalog title name');
+  assertString(title.id, 'catalog title ID');
+  assertInteger(title.season, 'catalog season');
+  if (
+    !title.title ||
+    !MEDIA_TITLE_ID.test(title.id) ||
+    !title.id.startsWith('tmdb:') ||
+    title.season > 999 ||
+    (title.season && !title.id.startsWith('tmdb:series:'))
+  )
+    throw new Error('invalid catalog title');
+}
+function checkRating(rating) {
+  checkCatalogTitle(rating);
+  if (!RATING_VALUES.includes(rating.value)) throw new Error('invalid feedback');
+}
+function checkRatings(payload) {
+  assertObject(payload, 'ratings');
+  assertString(payload.revision, 'ratings revision');
+  if (!/^[a-f0-9]{64}$/.test(payload.revision)) throw new Error('invalid ratings revision');
+  assertArray(payload.ratings, 'rating list');
+  payload.ratings.forEach(checkRating);
+}
+
+/** @returns {Promise<RatingState>} */
+export async function getRatingState(signal) {
+  const payload = await requestJSON(RECOMMENDATIONS_PATH, {signal});
+  checkRatings(payload);
+  assertBoolean(payload.configured, 'catalog configuration');
+  assertArray(payload.suggestions, 'rating suggestions');
+  for (const item of payload.suggestions) {
+    checkCatalogTitle(item);
+    assertString(item.provider, 'provider');
+    assertString(item.profile, 'profile');
+  }
+  return payload;
+}
+
+/** @param {Rating} rating @returns {Promise<{revision:string,ratings:Rating[]}>} */
+export async function changeRating(rating, revision, signal) {
+  const payload = await mutateJSON(
+    RECOMMENDATIONS_PATH + '/rating-edits',
+    'POST',
+    {revision, rating},
+    signal
+  );
+  checkRatings(payload);
+  return payload;
+}
+
+/** @returns {Promise<(CatalogTitle & {year:string})[]>} */
+export async function searchCatalog(query, locale, signal) {
+  const payload = await mutateJSON(
+    RECOMMENDATIONS_PATH + '/title-searches',
+    'POST',
+    {query, locale},
+    signal
+  );
+  assertObject(payload, 'title matches');
+  assertArray(payload.titles, 'matches');
+  for (const match of payload.titles) {
+    checkCatalogTitle(match);
+    assertString(match.year, 'catalog year');
+  }
+  return payload.titles;
+}
+
+/** @returns {Promise<Recommendations>} */
+export async function findRecommendations(revision, locale, signal) {
+  const payload = await mutateJSON(RECOMMENDATIONS_PATH, 'POST', {revision, locale}, signal);
+  assertObject(payload, 'recommendations');
+  if (payload.policy !== 'production-credits-v1') throw new Error('unknown ranking policy');
+  assertString(payload.as_of, 'retrieval date');
+  assertArray(payload.missing, 'missing credits');
+  payload.missing.forEach(checkCatalogTitle);
+  assertInteger(payload.works, 'source count');
+  assertInteger(payload.people, 'person count');
+  assertArray(payload.picks, 'picks');
+  for (const pick of payload.picks) {
+    checkCatalogTitle(pick);
+    assertFiniteNumber(pick.score, 'score');
+    assertString(pick.date, 'release date');
+    assertArray(pick.reasons, 'credit explanations');
+    if (pick.score <= 0 || !pick.reasons.length) throw new Error('missing recommendation evidence');
+    for (const reason of pick.reasons) {
+      assertObject(reason, 'credit');
+      assertString(reason.person, 'person');
+      assertString(reason.job, 'production job');
+      assertInteger(reason.person_id, 'person ID');
+      if (!['writer', 'director', 'producer', 'editor', 'sound', 'author'].includes(reason.role))
+        throw new Error('unknown credit role');
+      assertFiniteNumber(reason.contribution, 'credit score');
+      assertArray(reason.sources, 'rated sources');
+      for (const source of reason.sources) {
+        checkRating(source);
+        assertString(source.job, 'source job');
+      }
+    }
+  }
+  return payload;
+}

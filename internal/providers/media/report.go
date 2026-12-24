@@ -322,9 +322,14 @@ func nextPageCursor(revision, filter, collection string, offset int) string {
 	return base64.RawURLEncoding.EncodeToString(encoded)
 }
 
+// CatalogID is the shared movie or series identity across providers.
+func CatalogID(mediaType string, id int64) string {
+	return fmt.Sprintf("tmdb:%s:%d", mediaType, id)
+}
+
 func identity(value Activity) string {
 	if value.Metadata != nil {
-		return fmt.Sprintf("tmdb:%s:%d", value.Metadata.MediaType, value.Metadata.TMDBID)
+		return CatalogID(value.Metadata.MediaType, value.Metadata.TMDBID)
 	}
 	return string(value.Provider) + ":" + value.TitleIdentity
 }

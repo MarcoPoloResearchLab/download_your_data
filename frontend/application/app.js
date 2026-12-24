@@ -1389,6 +1389,7 @@ function validateAppData(data) {
     if (Object.keys(mediaCopy).length!==mediaKeys.length) throw new Error('media copy keys differ');
     for (const key of mediaKeys) {
       const providerKeys = {
+        discovery: Object.keys(MEDIA_COPY.en.discovery),
         unavailableSources: ['crunchyroll', 'youtube'],
         importFormats: MEDIA_IMPORT_PROVIDERS
       }[key];

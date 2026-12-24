@@ -90,8 +90,8 @@ func testMediaBrowserWorkspaceContract(testContext *testing.T) {
 		testContext.Fatalf("shared media browser contract: %v\n%s\n%s", err, output, applicationLogs.String())
 	}
 	queries := client.searchCallSnapshot()
-	if len(queries) != 1 || queries["Synthetic Film"] != 3 {
-		testContext.Fatalf("browser enrichment queries = %v, want the same derived title for all three authorized analyses", queries)
+	if len(queries) != 2 || queries["Synthetic Film"] != 3 || queries["Synthetic Series"] != 1 {
+		testContext.Fatalf("browser enrichment queries = %v, want three film analyses and one explicit series search", queries)
 	}
 }
 

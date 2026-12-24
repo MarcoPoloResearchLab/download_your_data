@@ -77,6 +77,7 @@ func (clientError *Error) HTTPStatus() int {
 
 // Candidate is one validated movie or series search result.
 type Candidate struct {
+	Year          string
 	TMDBID        int64
 	MediaType     netflix.MediaType
 	Title         string
@@ -369,6 +370,8 @@ type searchResponse struct {
 }
 
 type searchEntity struct {
+	ReleaseDate   string  `json:"release_date"`
+	FirstAirDate  string  `json:"first_air_date"`
 	ID            int64   `json:"id"`
 	MediaType     string  `json:"media_type"`
 	Title         string  `json:"title"`
@@ -415,6 +418,7 @@ func decodeSearchCandidate(entity searchEntity) (Candidate, bool, error) {
 		TMDBID:     entity.ID,
 		Popularity: entity.Popularity,
 	}
+	date := entity.ReleaseDate
 	switch entity.MediaType {
 	case "movie":
 		candidate.MediaType = netflix.MediaTypeMovie
@@ -424,8 +428,12 @@ func decodeSearchCandidate(entity searchEntity) (Candidate, bool, error) {
 		candidate.MediaType = netflix.MediaTypeSeries
 		candidate.Title = entity.Name
 		candidate.OriginalTitle = entity.OriginalName
+		date = entity.FirstAirDate
 	default:
 		return Candidate{}, false, nil
+	}
+	if parsed, err := time.Parse(time.DateOnly, date); err == nil {
+		candidate.Year = parsed.Format("2006")
 	}
 	if candidateError := validateCandidate(candidate); candidateError != nil {
 		return Candidate{}, false, candidateError
