@@ -83,6 +83,7 @@ func TestFakeTMDBSearchAndDetailsUseOnlyBearerAuthenticatedTitleQueries(testCont
 			      "media_type": "movie",
 			      "title": "The Matrix",
 			      "original_title": "The Matrix",
+                  "release_date":"1999-03-30",
 			      "popularity": 80.1
 			    },
 			    {
@@ -128,7 +129,7 @@ func TestFakeTMDBSearchAndDetailsUseOnlyBearerAuthenticatedTitleQueries(testCont
 	if len(candidates) != 1 ||
 		candidates[0].TMDBID != 603 ||
 		candidates[0].MediaType != netflix.MediaTypeMovie ||
-		candidates[0].Title != "The Matrix" {
+		candidates[0].Title != "The Matrix" || candidates[0].Year != "1999" {
 		testContext.Fatalf("unexpected candidates: %+v", candidates)
 	}
 	details, detailsError := client.Details(context.Background(), candidates[0], locale)

@@ -143,13 +143,56 @@ After a Netflix or Prime Video import, the browser starts title analysis automat
 The generation request has no permission field.
 The API rejects obsolete permission fields as unknown JSON properties.
 The server owns the TMDB credential.
-Search text, dates, profile data, and source rows do not enter external queries.
+Imported search text, dates, profile data, and source rows do not enter external queries.
+
 The Prime matcher accepts one exact normalized title candidate with the required media type.
 Ambiguous candidates remain in review.
 Absent candidates remain unmatched.
 
 `make eval-prime-matcher` checks synthetic movie, series, episode, localized-title, punctuation, and negative cases.
 Its precision and recall describe those fixtures only.
+
+## Recommendations
+
+Open **Recommendations** in `#app/viewing-history`. Choose an imported profile to narrow the titles offered for rating. The queue includes up to 15 recent, distinct titles or seasons with accepted identities. A shared account has one set of ratings. Selecting a profile changes the queue only.
+
+Search can add a title from another service. Compare its type, year and TMDB ID before rating it. Enter a season number to use only that season's credits. A blank season selects the whole series.
+
+**Find recommendations** starts credit lookups. After a rating changes, the open view updates the list automatically. Leaving the tab stops credit lookups.
+
+The date filter applies to the top 12 results. It compares the first air date or release date to the UTC retrieval date. A missing date stays unknown. DYD has no streaming availability data.
+
+### Identities and privacy
+
+- DYD never converts activity, completion, rewatches or other profile labels into ratings. A separate private file holds up to 512 ratings per workspace. The key combines the media type, TMDB ID and season number. Zero means a whole work.
+- All feedback suppresses that movie or series from future results. Mixed, Skip, Already watched and Hide have no score. Remove clears one entry. Provider replacement or deletion leaves explicit ratings intact. Workspace deletion removes the entire file.
+- Exclusions use the complete current consumption history, independent of report filters and pagination. Accepted identities match across services. For unresolved Netflix, Prime Video and Crunchyroll titles, an exact case-insensitive label match after whitespace normalization also suppresses a candidate. This conservative check can hide a remake or miss a translated title. It never assigns an identity. YouTube records do not participate.
+- A manual catalog search sends the typed query and locale to TMDB. The separate ranking request sends only catalog IDs, season numbers and locale through the existing server client. No ratings, source records or profile labels go to TMDB. Credits and results exist only for the request and the open view. No browser storage contains ratings.
+- All endpoints require the current session and return `Cache-Control: no-store`. Use the existing origin and CSRF checks for POST. Send the current revision with every edit or ranking request. On a 409 the browser reads the current state and keeps unsent edits available for conflict resolution. The private file uses the `viewing-ratings-v1` contract and atomic replacement under a writer lease.
+
+### Ranking policy
+
+`production-credits-v1` uses up to 15 most recently edited positive or negative ratings. Loved contributes 1, Liked 0.5 and Disliked −1. The server groups evidence by TMDB person ID and normalized role. Repeated episode credits and job aliases count once per rated title or season and once per candidate. Original job names remain in each explanation.
+
+| Role | Weight |
+| --- | ---: |
+| Source author, writer | 7 |
+| Director | 6 |
+| Producer | 5 |
+| Editor | 3 |
+| Sound director | 1 |
+
+Each matching person and role contributes `weight × sum(rating values) / (1 + number of contributing ratings)`. Missing or unrecognized credits add nothing. For example, one loved title and one disliked title with the same writer cancel each other. One liked title with a different director contributes 1.5 points.
+
+The server orders each person by the strongest absolute contribution, then by numeric ID. A request checks up to 12 filmographies. The server reserves three slots for negative evidence when both groups have enough entries. Unused places go to the other group. With no positive evidence the server skips filmographies.
+
+The net score must be positive. Ties use descending release date and then ascending title identity. The score measures shared credits. It has no probability interpretation.
+
+### Catalog coverage and evaluation
+
+The server uses TMDB [movie credits](https://developer.themoviedb.org/reference/movie-credits), [series credits](https://developer.themoviedb.org/reference/tv-series-aggregate-credits), [season credits](https://developer.themoviedb.org/reference/tv-season-aggregate-credits) and [combined person credits](https://developer.themoviedb.org/reference/person-combined-credits). A series credit can include a single episode. A missing season never inherits series credits. A missing source or a source with no supported role appears in the coverage summary. The ranking has a 30-second deadline and uses the existing client retry and rate limits. A failed provider request stops the ranking.
+
+Synthetic fixtures check identity, arithmetic, cancellation, exclusions, revision conflicts and account isolation. They cannot establish anime staff coverage or predictive quality. Before production use, confirm [TMDB terms and attribution](https://developer.themoviedb.org/docs/faq) and check role and season coverage against official credits with authorized access. Evaluate future explicit ratings against popularity and genre baselines, keeping each franchise on one side of the split. Report label coverage with precision and NDCG at the same cutoff. Studio affiliation, recurring teams and franchise resolution require separate evidence.
 
 ## Lifecycle And Privacy
 
@@ -205,6 +248,10 @@ Mutations require the current Origin and CSRF authorization.
 | `GET` | `/api/providers/youtube` | Current revision and active generation summary |
 | `PUT` | `/api/providers/youtube` | Atomic replacement with a validated `application/zip` upload |
 | `DELETE` | `/api/providers/youtube` | Provider deletion with `delete-youtube-provider` confirmation |
+| `GET` | `/api/viewing-history/recommendations` | Current ratings, revision, catalog capability and calibration queue |
+| `POST` | `/api/viewing-history/recommendations/rating-edits` | Apply one `rating` with `id`, `season`, `title` and `value` at the supplied `revision`. Use `remove` to delete it. |
+| `POST` | `/api/viewing-history/recommendations/title-searches` | Movie and series choices for an explicit `query` and `locale` |
+| `POST` | `/api/viewing-history/recommendations` | Ranked unseen titles, coverage and signed credit explanations for the supplied `revision` and `locale` |
 | `GET` | `/api/viewing-history` | Filtered report with separate activity and History title cursors |
 | `GET` | `/api/viewing-history/export` | Complete filtered CSV |
 

@@ -132,6 +132,10 @@ Add repository-specific technical nouns below this line.
 - `source reference`: The provider, file, and row that supplied an imported value.
 - `title identity`: The versioned identity of a movie, series, or episode used for title grouping.
 - `title match`: The accepted, review, or unmatched result of a title lookup.
+- `rating`: The user's opinion of a title or season.
+- `production role`: The job of a person who makes a movie or series.
+- `credit`: The name and production role of a person for a title.
+- `recommendation`: A title that the application shows to a user on the basis of ratings and credits.
 - `metadata`: Descriptive title data supplied by an accepted external title match.
 - `TMDB`: The external title service used for automatic metadata enrichment.
 - `IMDb title ID`: The identifier that IMDb assigns to a movie or series, supplied here through TMDB external IDs.
