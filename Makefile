@@ -100,6 +100,10 @@ validate-tool-screenshots:
 
 FWD_EXECUTABLE ?= fwd
 
+.PHONY: validate
+validate:
+	@"$(FWD_EXECUTABLE)" app-validate --app-root "$(CURDIR)" </dev/null
+
 release publish deploy:
 	@set -eu; \
 	exec </dev/null; export CI=1; \
